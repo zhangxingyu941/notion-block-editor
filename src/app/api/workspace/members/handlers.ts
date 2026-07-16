@@ -28,7 +28,8 @@ export function createWorkspaceMemberRouteHandlers({
         return NextResponse.json({ error: "请先进入工作区" }, { status: 401 });
       }
 
-      return NextResponse.json({ members: await workspaceStore.listMembers(user.id) });
+      const workspaceId = (await workspaceStore.listWorkspaces(user.id)).currentWorkspaceId;
+      return NextResponse.json({ members: await workspaceStore.listMembers(user.id, workspaceId) });
     },
 
     async POST(request: Request) {
@@ -56,9 +57,10 @@ export function createWorkspaceMemberRouteHandlers({
       }
 
       try {
-        await workspaceStore.addMember(user.id, email, role);
+        const workspaceId = (await workspaceStore.listWorkspaces(user.id)).currentWorkspaceId;
+        await workspaceStore.addMember(user.id, workspaceId, email, role);
         return NextResponse.json(
-          { members: await workspaceStore.listMembers(user.id) },
+          { members: await workspaceStore.listMembers(user.id, workspaceId) },
           { status: 201 },
         );
       } catch (error) {

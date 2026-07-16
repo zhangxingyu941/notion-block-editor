@@ -26,8 +26,9 @@ export function createDocumentHistoryRouteHandlers({
       }
 
       try {
+        const workspaceId = (await workspaceStore.listWorkspaces(user.id)).currentWorkspaceId;
         return NextResponse.json({
-          versions: await workspaceStore.listDocumentVersions(user.id, documentId),
+          versions: await workspaceStore.listDocumentVersions(user.id, workspaceId, documentId),
         });
       } catch (error) {
         if (error instanceof WorkspacePermissionError) {
@@ -61,8 +62,14 @@ export function createDocumentHistoryRouteHandlers({
       }
 
       try {
+        const workspaceId = (await workspaceStore.listWorkspaces(user.id)).currentWorkspaceId;
         return NextResponse.json({
-          document: await workspaceStore.restoreDocumentVersion(user.id, documentId, versionId),
+          document: await workspaceStore.restoreDocumentVersion(
+            user.id,
+            workspaceId,
+            documentId,
+            versionId,
+          ),
           restored: true,
         });
       } catch (error) {
