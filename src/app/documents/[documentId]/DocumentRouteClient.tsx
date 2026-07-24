@@ -194,11 +194,12 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
     );
   }
 
-  const { access, document } = routeState.snapshot;
+  const { access, document, revision } = routeState.snapshot;
   const now = () => Date.now();
 
   return (
     <DocumentEditor
+      key={`${publicId}:${revision}`}
       activities={[]}
       collaborators={[]}
       collaborationDocument={null}
