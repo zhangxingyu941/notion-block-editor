@@ -4,6 +4,8 @@ export interface ApiErrorPayload {
   code: string;
   error: string;
   retryAfterSeconds?: number;
+  revision?: number;
+  snapshot?: unknown;
 }
 
 export interface WorkspaceTransitionResponse {

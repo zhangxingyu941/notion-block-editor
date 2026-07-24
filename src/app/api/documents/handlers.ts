@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import type { EditorDocument } from "../../../features/editor/model/block";
 import { DocumentNotFoundError } from "../../../server/documentAuthorization";
-import { DocumentPolicyMemberError } from "../../../server/postgresDocumentStore";
+import {
+  DocumentPolicyMemberError,
+  DocumentRevisionConflictError,
+} from "../../../server/postgresDocumentStore";
 import { getSessionToken } from "../../../server/sessionCookie";
 import {
   WorkspacePayloadValidationError,
@@ -19,7 +22,13 @@ interface DocumentStore {
   loadDocument(userId: string, publicId: string): Promise<unknown>;
   loadDocumentPolicy(userId: string, publicId: string): Promise<unknown>;
   replaceDocumentPolicy(userId: string, publicId: string, policy: DocumentPolicy): Promise<unknown>;
-  saveDocument(userId: string, publicId: string, document: EditorDocument): Promise<unknown>;
+  saveDocument(
+    userId: string,
+    publicId: string,
+    document: EditorDocument,
+    expectedRevision: number,
+    requestId: string,
+  ): Promise<unknown>;
 }
 
 interface DocumentRouteDependencies {
@@ -56,6 +65,15 @@ export function createDocumentRouteHandlers({
       const documentValue = payload && typeof payload === "object" && "document" in payload
         ? (payload as { document: unknown }).document
         : undefined;
+      const expectedRevision = payload && typeof payload === "object" && "expectedRevision" in payload
+        ? (payload as { expectedRevision: unknown }).expectedRevision
+        : undefined;
+      const requestId = payload && typeof payload === "object" && "requestId" in payload
+        ? (payload as { requestId: unknown }).requestId
+        : undefined;
+      if (!isExpectedRevision(expectedRevision) || !isRequestId(requestId)) {
+        return NextResponse.json({ error: "文档保存版本或请求标识无效" }, { status: 400 });
+      }
       let document: EditorDocument;
       try {
         document = parseDocumentPayload(documentValue);
@@ -67,7 +85,13 @@ export function createDocumentRouteHandlers({
       }
 
       try {
-        return NextResponse.json(await documentStore.saveDocument(user.id, publicId, document));
+        return NextResponse.json(await documentStore.saveDocument(
+          user.id,
+          publicId,
+          document,
+          expectedRevision,
+          requestId,
+        ));
       } catch (error) {
         return mapDocumentError(error);
       }
@@ -126,7 +150,26 @@ function mapDocumentError(error: unknown): NextResponse {
   if (error instanceof DocumentPolicyMemberError) {
     return NextResponse.json({ error: error.message }, { status: 400 });
   }
+  if (error instanceof DocumentRevisionConflictError) {
+    return NextResponse.json({
+      code: "document_revision_conflict",
+      error: error.message,
+      revision: error.current.revision,
+      snapshot: error.current,
+    }, { status: 409 });
+  }
   throw error;
+}
+
+function isExpectedRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function isRequestId(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length >= 1
+    && value.length <= 128
+    && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
 }
 
 function unauthorizedResponse() {

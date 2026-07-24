@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DocumentNotFoundError } from "../../../server/documentAuthorization";
+import { DocumentRevisionConflictError } from "../../../server/postgresDocumentStore";
 import { createDocumentRouteHandlers } from "./handlers";
 
 function createHandlers() {
@@ -65,7 +66,7 @@ describe("document route handlers", () => {
     authStore.getUserBySessionToken.mockResolvedValue(null);
 
     const response = await handlers.PUT(
-      jsonRequest({ document: documentPayload() }),
+      jsonRequest(savePayload()),
       "public-document-1",
     );
 
@@ -109,7 +110,7 @@ describe("document route handlers", () => {
     documentStore.saveDocument.mockRejectedValue(new DocumentNotFoundError());
 
     const response = await handlers.PUT(
-      jsonRequest({ document: documentPayload() }),
+      jsonRequest(savePayload()),
       "public-document-1",
     );
 
@@ -118,6 +119,8 @@ describe("document route handlers", () => {
       "viewer-1",
       "public-document-1",
       documentPayload(),
+      1,
+      "request-1",
     );
   });
 
@@ -127,7 +130,7 @@ describe("document route handlers", () => {
     documentStore.saveDocument.mockResolvedValue({ saved: true });
 
     const response = await handlers.PUT(
-      jsonRequest({ document: documentPayload() }),
+      jsonRequest(savePayload()),
       "public-document-1",
     );
 
@@ -137,6 +140,8 @@ describe("document route handlers", () => {
       "editor-1",
       "public-document-1",
       documentPayload(),
+      1,
+      "request-1",
     );
   });
 
@@ -156,7 +161,7 @@ describe("document route handlers", () => {
       },
     })];
 
-    const response = await handlers.PUT(jsonRequest({ document }), "public-document-1");
+    const response = await handlers.PUT(jsonRequest(savePayload(document)), "public-document-1");
 
     expect(response.status).toBe(200);
     expect(documentStore.saveDocument).toHaveBeenCalledWith(
@@ -165,7 +170,56 @@ describe("document route handlers", () => {
       expect.objectContaining({
         blocks: [expect.objectContaining({ content: "Trusted", richText: document.blocks[0].richText })],
       }),
+      1,
+      "request-1",
     );
+  });
+
+  it("rejects a save without a revision or request id", async () => {
+    const { authStore, documentStore, handlers } = createHandlers();
+    authStore.getUserBySessionToken.mockResolvedValue({ id: "editor-1" });
+
+    const response = await handlers.PUT(
+      jsonRequest({ document: documentPayload() }),
+      "public-document-1",
+    );
+
+    expect(response.status).toBe(400);
+    expect(documentStore.saveDocument).not.toHaveBeenCalled();
+  });
+
+  it("maps a stale document revision to a conflict response", async () => {
+    const { authStore, documentStore, handlers } = createHandlers();
+    authStore.getUserBySessionToken.mockResolvedValue({ id: "editor-1" });
+    const snapshot = {
+      access: {
+        accessMode: "workspace" as const,
+        canManage: false,
+        canRead: true,
+        canWrite: true,
+        documentId: "document-1",
+        publicId: "public-document-1",
+        role: "editor" as const,
+        source: "workspace" as const,
+        workspaceId: "workspace-1",
+      },
+      document: documentPayload(),
+      revision: 2,
+    };
+    documentStore.saveDocument.mockRejectedValue(new DocumentRevisionConflictError(snapshot as never));
+
+    const response = await handlers.PUT(
+      jsonRequest(savePayload()),
+      "public-document-1",
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      code: "document_revision_conflict",
+      error: "文档已被其他成员更新，请重新加载后再提交",
+      revision: 2,
+      snapshot,
+    });
   });
 
   it("returns a stable rich text error for an unsafe link", async () => {
@@ -186,7 +240,7 @@ describe("document route handlers", () => {
       },
     })];
 
-    const response = await handlers.PUT(jsonRequest({ document }), "public-document-1");
+    const response = await handlers.PUT(jsonRequest(savePayload(document)), "public-document-1");
 
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "富文本链接不安全" });
@@ -283,6 +337,10 @@ function jsonRequest(body: unknown, method = "PUT") {
     headers: { "content-type": "application/json" },
     method,
   });
+}
+
+function savePayload(document = documentPayload()) {
+  return { document, expectedRevision: 1, requestId: "request-1" };
 }
 
 function policyPayload() {
