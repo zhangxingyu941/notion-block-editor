@@ -1,5 +1,7 @@
 import { unified } from "unified";
+import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import remarkParse from "remark-parse";
 import {
   createRichTextFromPlainText,
@@ -15,6 +17,7 @@ import type {
   BlockType,
   EditorDocument,
   HeadingLevel,
+  MarkdownBlockFlavor,
   TableBlockData,
 } from "../features/editor/model/block";
 
@@ -70,8 +73,15 @@ export interface MarkdownSerializeOptions {
   attachmentPath?: (attachment: AttachmentBlockData) => string | null;
 }
 
+interface MarkdownPoint {
+  column?: number;
+  line?: number;
+  offset?: number;
+}
+
 interface MarkdownPosition {
-  start?: { column?: number; line?: number };
+  end?: MarkdownPoint;
+  start?: MarkdownPoint;
 }
 
 interface MarkdownNode {
@@ -91,9 +101,21 @@ interface MarkdownRoot extends MarkdownNode {
   children: MarkdownNode[];
 }
 
-const processor = unified().use(remarkParse).use(remarkGfm);
+const processor = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkMath)
+  .use(remarkFrontmatter, ["yaml", "toml"]);
 const MAX_MARKDOWN_BLOCKS = 5000;
 const MAX_MARKDOWN_DEPTH = 10;
+const INLINE_NATIVE_NODE_TYPES = new Set([
+  "break",
+  "delete",
+  "emphasis",
+  "inlineCode",
+  "strong",
+  "text",
+]);
 
 export function parseMarkdownDocument(source: string, options: MarkdownParseOptions): MarkdownParseResult {
   const root = processor.parse(source) as unknown as MarkdownRoot;
@@ -111,13 +133,25 @@ export function parseMarkdownDocument(source: string, options: MarkdownParseOpti
   let foundTitle = false;
 
   for (const node of root.children) {
-    if (node.type === "heading" && node.depth === 1 && !foundTitle) {
+    const canMapToNative = canMapNodeToNative(node, options.assets);
+    if (node.type === "heading" && node.depth === 1 && !foundTitle && canMapToNative) {
       title = nodeText(node);
       foundTitle = true;
       continue;
     }
 
-    blocks.push(...blocksFromNode(node, nextId, options.now, diagnostics, options.assets));
+    if (canMapToNative) {
+      blocks.push(...blocksFromNode(node, nextId, options.now, diagnostics, options.assets));
+      continue;
+    }
+
+    blocks.push(markdownBlockFromNode(source, node, nextId(), options.now));
+    diagnostics.push(createDiagnostic(
+      "markdown_preserved",
+      `Markdown 节点 ${node.type} 已保留为源码块`,
+      node,
+      "warning",
+    ));
   }
 
   if (blocks.length > MAX_MARKDOWN_BLOCKS) {
@@ -195,6 +229,7 @@ function serializeBlock(
   resources: MarkdownExportResource[],
   options: MarkdownSerializeOptions,
 ): string | null {
+  if (block.type === "markdown") return block.content;
   if (block.type === "paragraph") return serializeRichText(block, diagnostics);
   if (block.type === "heading") return `${"#".repeat(block.headingLevel)} ${serializeRichText(block, diagnostics)}`;
   if (block.type === "quote") return serializeRichText(block, diagnostics).split("\n").map((line) => `> ${line}`).join("\n");
@@ -406,15 +441,93 @@ function serializeDiagnostic(
   return { code, column: 1, line: 1, message, severity };
 }
 
+function canMapNodeToNative(
+  node: MarkdownNode,
+  assets?: ReadonlyMap<string, MarkdownImportAsset>,
+): boolean {
+  if (node.type === "root") {
+    return (node.children ?? []).every((child) => canMapNodeToNative(child, assets));
+  }
+  if (node.type === "code") return !node.lang;
+  if (node.type === "math" || node.type === "thematicBreak") return true;
+  if (node.type === "paragraph" || node.type === "heading") {
+    return (node.children ?? []).every((child) => canMapInlineNodeToNative(child, assets));
+  }
+  if (node.type === "blockquote") {
+    return (node.children ?? []).every(
+      (child) => child.type === "paragraph" && canMapNodeToNative(child, assets),
+    );
+  }
+  if (node.type === "list") {
+    return (node.children ?? []).every((child) => child.type === "listItem" && canMapNodeToNative(child, assets));
+  }
+  if (node.type === "listItem") {
+    return (node.children ?? []).every(
+      (child) => (child.type === "paragraph" || child.type === "list") && canMapNodeToNative(child, assets),
+    );
+  }
+  if (node.type === "table" || node.type === "tableRow" || node.type === "tableCell") {
+    return (node.children ?? []).every((child) => {
+      if (node.type === "table") return child.type === "tableRow" && canMapNodeToNative(child, assets);
+      if (node.type === "tableRow") return child.type === "tableCell" && canMapNodeToNative(child, assets);
+      return canMapInlineNodeToNative(child, assets);
+    });
+  }
+  return false;
+}
+
+function canMapInlineNodeToNative(
+  node: MarkdownNode,
+  assets?: ReadonlyMap<string, MarkdownImportAsset>,
+): boolean {
+  if (INLINE_NATIVE_NODE_TYPES.has(node.type)) {
+    return (node.children ?? []).every((child) => canMapInlineNodeToNative(child, assets));
+  }
+  if (node.type === "link") {
+    const hasSafeTarget = Boolean(node.url && (normalizeRichTextLink(node.url) || assets?.has(node.url)));
+    return hasSafeTarget && (node.children ?? []).every((child) => canMapInlineNodeToNative(child, assets));
+  }
+  if (node.type === "image") {
+    return Boolean(node.url && (normalizeRichTextLink(node.url) || assets?.has(node.url)));
+  }
+  return false;
+}
+
+function markdownBlockFromNode(source: string, node: MarkdownNode, id: string, now: number): Block {
+  const flavor = markdownFlavorForNode(node);
+  const language = node.type === "code" ? node.lang ?? "" : "";
+  return createBlock("markdown", sourceForNode(source, node), id, now, {
+    data: { flavor, kind: "markdown", language },
+  });
+}
+
+function sourceForNode(source: string, node: MarkdownNode): string {
+  const start = node.position?.start?.offset;
+  const end = node.position?.end?.offset;
+  if (!Number.isInteger(start) || !Number.isInteger(end)) {
+    throw new TypeError("Markdown node is missing source offsets");
+  }
+  return source.slice(start, end);
+}
+
+function markdownFlavorForNode(node: MarkdownNode): MarkdownBlockFlavor {
+  if (containsNodeType(node, new Set(["footnoteDefinition", "footnoteReference"]))) return "footnote";
+  if (containsNodeType(node, new Set(["html"]))) return "rawHtml";
+  if (containsNodeType(node, new Set(["toml", "yaml"]))) return "frontmatter";
+  if (node.type === "code" && node.lang?.toLowerCase() === "mermaid") return "mermaid";
+  return "unknownExtension";
+}
+
+function containsNodeType(node: MarkdownNode, types: ReadonlySet<string>): boolean {
+  return types.has(node.type) || (node.children ?? []).some((child) => containsNodeType(child, types));
+}
+
 function collectSafetyDiagnostics(
   node: MarkdownNode,
   diagnostics: MarkdownDiagnostic[],
   resources: MarkdownResourceReference[],
   assets?: ReadonlyMap<string, MarkdownImportAsset>,
 ) {
-  if (node.type === "html") {
-    diagnostics.push(createDiagnostic("markdown_html_unsupported", "不支持原始 HTML", node));
-  }
   if (node.type === "link") {
     if (!node.url || (!normalizeRichTextLink(node.url) && !assets?.has(node.url))) {
       diagnostics.push(createDiagnostic("markdown_link_invalid", "Markdown 链接不安全", node));
@@ -471,9 +584,11 @@ function blocksFromNode(
   }
   if (node.type === "code") {
     const content = node.value ?? "";
-    return node.lang === "math"
-      ? [createBlock("formula", content, nextId(), now, { data: { kind: "formula", latex: content } })]
-      : [createBlock("code", content, nextId(), now)];
+    return [createBlock("code", content, nextId(), now)];
+  }
+  if (node.type === "math") {
+    const content = node.value ?? "";
+    return [createBlock("formula", content, nextId(), now, { data: { kind: "formula", latex: content } })];
   }
   if (node.type === "thematicBreak") {
     return [createBlock("divider", "", nextId(), now)];

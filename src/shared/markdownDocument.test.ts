@@ -14,17 +14,89 @@ describe("markdown document conversion", () => {
     expect(result.document?.blocks.map((block) => block.type)).toEqual(["paragraph"]);
   });
 
-  it("reports line and column for unsafe links and raw HTML", () => {
-    const result = parseMarkdownDocument("[x](javascript:alert(1))\n\n<div>bad</div>", {
+  it("rejects unsafe links atomically", () => {
+    const result = parseMarkdownDocument("[x](javascript:alert(1))", {
       filename: "safe.md",
       now: 1,
     });
 
-    expect(result.diagnostics).toEqual(expect.arrayContaining([
+    expect(result.diagnostics).toContainEqual(
       expect.objectContaining({ code: "markdown_link_invalid", line: 1, severity: "error" }),
-      expect.objectContaining({ code: "markdown_html_unsupported", line: 3, severity: "error" }),
-    ]));
+    );
     expect(result.document).toBeNull();
+  });
+
+  it.each([
+    {
+      content: "```mermaid\nflowchart TD\n  A --> B\n```",
+      flavor: "mermaid",
+      language: "mermaid",
+      source: "# Demo\n\n```mermaid\nflowchart TD\n  A --> B\n```\n",
+    },
+    {
+      content: "---\ntitle: Demo\ntags:\n  - nexus\n---",
+      flavor: "frontmatter",
+      language: "",
+      source: "---\ntitle: Demo\ntags:\n  - nexus\n---\n\n# Demo\n",
+    },
+    {
+      content: "```plantuml\nAlice -> Bob\n```",
+      flavor: "unknownExtension",
+      language: "plantuml",
+      source: "# Demo\n\n```plantuml\nAlice -> Bob\n```\n",
+    },
+  ])("preserves $flavor source byte-for-byte", ({ content, flavor, language, source }) => {
+    const parsed = parseMarkdownDocument(source, { filename: "complete.md", now: 10 });
+
+    expect(parsed.document?.title).toBe("Demo");
+    expect(parsed.document?.blocks).toEqual([
+      expect.objectContaining({
+        content,
+        data: { flavor, kind: "markdown", language },
+        type: "markdown",
+      }),
+    ]);
+    expect(parsed.diagnostics).toContainEqual(expect.objectContaining({
+      code: "markdown_preserved",
+      severity: "warning",
+    }));
+    expect(serializeDocumentToMarkdown(parsed.document!).markdown).toContain(`${content}\n`);
+  });
+
+  it("preserves a paragraph with inline math and its footnote definition", () => {
+    const source = "# Demo\n\nParagraph with $x^2$ and [^note].\n\n[^note]: Footnote text\n";
+
+    const parsed = parseMarkdownDocument(source, { filename: "footnote.md", now: 10 });
+
+    expect(parsed.document?.blocks.map((block) => block.content)).toEqual([
+      "Paragraph with $x^2$ and [^note].",
+      "[^note]: Footnote text",
+    ]);
+    expect(parsed.document?.blocks.map((block) => block.data)).toEqual([
+      { flavor: "footnote", kind: "markdown", language: "" },
+      { flavor: "footnote", kind: "markdown", language: "" },
+    ]);
+    expect(serializeDocumentToMarkdown(parsed.document!).markdown).toContain(
+      "Paragraph with $x^2$ and [^note].\n\n[^note]: Footnote text\n",
+    );
+  });
+
+  it("preserves raw HTML as source without blocking import", () => {
+    const source = '<div onclick="alert(1)">unsafe</div>';
+
+    const parsed = parseMarkdownDocument(source, { filename: "html.md", now: 10 });
+
+    expect(parsed.document?.blocks[0]).toMatchObject({
+      content: source,
+      data: { flavor: "rawHtml", kind: "markdown", language: "" },
+      type: "markdown",
+    });
+    expect(parsed.diagnostics).toContainEqual(expect.objectContaining({
+      code: "markdown_preserved",
+      column: 1,
+      line: 1,
+      severity: "warning",
+    }));
   });
 
   it("maps headings, quotes, tasks, lists, tables, code, formulas, and hard breaks", () => {
@@ -42,9 +114,9 @@ describe("markdown document conversion", () => {
       "| - | - |",
       "| 1 | 2 |",
       "",
-      "```math",
+      "$$",
       "x^2",
-      "```",
+      "$$",
       "",
       "a  ",
       "b",
