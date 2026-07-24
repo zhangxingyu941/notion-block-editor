@@ -173,13 +173,33 @@ describe("document operations", () => {
     const document = createDefaultDocument(1000);
     const targetId = document.blocks[0].id;
 
-    const next = changeBlockType(document, targetId, "heading", 2000, 4);
+    const next = changeBlockType(document, targetId, "heading", 2000, { headingLevel: 4 });
 
     expect(next.blocks[0]).toMatchObject({
       headingLevel: 4,
       type: "heading",
       updatedAt: 2000,
     });
+  });
+
+  it("creates and initializes a markdown block atomically", () => {
+    const document = createDefaultDocument(1000);
+    const targetId = document.blocks[0].id;
+    const source = "```mermaid\nflowchart TD\n  A --> B\n```";
+
+    const next = changeBlockType(document, targetId, "markdown", 2000, {
+      content: source,
+      data: { flavor: "mermaid", kind: "markdown", language: "mermaid" },
+    });
+
+    expect(next.blocks[0]).toMatchObject({
+      content: source,
+      data: { flavor: "mermaid", kind: "markdown", language: "mermaid" },
+      richText: null,
+      type: "markdown",
+      updatedAt: 2000,
+    });
+    expect(next.updatedAt).toBe(2000);
   });
 
   it("changes block type to quote and code blocks", () => {

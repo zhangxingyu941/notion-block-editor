@@ -331,6 +331,47 @@ describe("workspace operations", () => {
     expect(normalized.documents[0].blocks[1].data).toBeNull();
   });
 
+  it("preserves valid markdown data and resets invalid markdown data", () => {
+    const workspace = createDefaultWorkspace(1000);
+    const block = workspace.documents[0].blocks[0];
+    const normalized = normalizeWorkspace({
+      ...workspace,
+      documents: workspace.documents.map((document) => ({
+        ...document,
+        blocks: [
+          {
+            ...block,
+            content: "```mermaid\nflowchart TD\n  A --> B\n```",
+            data: { flavor: "mermaid", kind: "markdown", language: "mermaid" },
+            id: "valid-markdown",
+            richText: null,
+            type: "markdown",
+          },
+          {
+            ...block,
+            content: "```plantuml\nAlice -> Bob\n```",
+            data: { flavor: "unsupported", kind: "markdown", language: "plantuml" },
+            id: "invalid-markdown",
+            richText: null,
+            type: "markdown",
+          },
+        ],
+      })),
+    });
+
+    expect(normalized.documents[0].blocks[0]).toMatchObject({
+      content: "```mermaid\nflowchart TD\n  A --> B\n```",
+      data: { flavor: "mermaid", kind: "markdown", language: "mermaid" },
+      richText: null,
+      type: "markdown",
+    });
+    expect(normalized.documents[0].blocks[1]).toMatchObject({
+      data: { flavor: "unknownExtension", kind: "markdown", language: "" },
+      richText: null,
+      type: "markdown",
+    });
+  });
+
   it("switches to an existing document only", () => {
     const workspace = createWorkspaceDocument(createDefaultWorkspace(1000), 2000);
     const switched = switchActiveDocument(workspace, "document-1000", 3000);

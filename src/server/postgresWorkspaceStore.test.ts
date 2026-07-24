@@ -99,7 +99,7 @@ describe("PostgresWorkspaceStore", () => {
     await store.ensurePersonalWorkspace("owner-1", "林夏的工作区");
     const workspace = createDefaultWorkspace(1000);
     const document = workspace.documents[0];
-    const headingDocument = changeBlockType(document, document.blocks[0].id, "heading", 2000, 4);
+    const headingDocument = changeBlockType(document, document.blocks[0].id, "heading", 2000, { headingLevel: 4 });
 
     await store.saveWorkspace("owner-1", "workspace-test", {
       ...workspace,

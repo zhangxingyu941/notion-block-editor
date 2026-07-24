@@ -15,7 +15,8 @@ export type BlockType =
   | "numberedList"
   | "toggle"
   | "formula"
-  | "linkCard";
+  | "linkCard"
+  | "markdown";
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -72,13 +73,41 @@ export interface LinkCardBlockData {
   description: string;
 }
 
+export const MARKDOWN_BLOCK_FLAVORS = [
+  "footnote",
+  "frontmatter",
+  "mermaid",
+  "rawHtml",
+  "unknownExtension",
+] as const;
+
+export type MarkdownBlockFlavor = typeof MARKDOWN_BLOCK_FLAVORS[number];
+
+export interface MarkdownBlockData {
+  kind: "markdown";
+  flavor: MarkdownBlockFlavor;
+  language: string;
+}
+
 export type BlockData =
   | AttachmentBlockData
   | TableBlockData
   | KanbanBlockData
   | ToggleBlockData
   | FormulaBlockData
-  | LinkCardBlockData;
+  | LinkCardBlockData
+  | MarkdownBlockData;
+
+export function isMarkdownBlockData(value: unknown): value is MarkdownBlockData {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const data = value as Record<string, unknown>;
+  return data.kind === "markdown"
+    && typeof data.language === "string"
+    && MARKDOWN_BLOCK_FLAVORS.includes(data.flavor as MarkdownBlockFlavor);
+}
 
 export interface Block {
   id: string;

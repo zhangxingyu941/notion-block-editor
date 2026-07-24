@@ -199,7 +199,7 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
       )}
       onChangeTitle={(title) => updateDocument((current) => updateDocumentTitle(current, title, now()))}
       onChangeType={(blockId, type: BlockType, headingLevel?: HeadingLevel) => updateDocument((current) =>
-        changeBlockType(current, blockId, type, now(), headingLevel),
+        changeBlockType(current, blockId, type, now(), { headingLevel }),
       )}
       onDelete={(blockId) => updateDocument((current) => deleteBlock(current, blockId, now()))}
       onFocusedBlock={() => undefined}

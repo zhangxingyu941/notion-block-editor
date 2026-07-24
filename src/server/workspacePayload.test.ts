@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { RichTextValidationError, createRichTextFromPlainText } from "../shared/richText";
-import { isDocumentPayload, parseDocumentPayload } from "./workspacePayload";
+import {
+  WorkspacePayloadValidationError,
+  isDocumentPayload,
+  parseDocumentPayload,
+} from "./workspacePayload";
 
 describe("document payload validation", () => {
   it("accepts a complete document snapshot", () => {
@@ -54,6 +58,38 @@ describe("document payload validation", () => {
 
     expect(() => parseDocumentPayload(unsafe)).toThrow(RichTextValidationError);
     expect(() => parseDocumentPayload(code)).toThrow(RichTextValidationError);
+  });
+
+  it("accepts complete markdown block data and rejects malformed variants", () => {
+    const markdown = documentPayload();
+    markdown.blocks[0] = {
+      ...markdown.blocks[0],
+      content: "---\ntitle: Demo\n---",
+      data: { flavor: "frontmatter", kind: "markdown", language: "" },
+      richText: null,
+      type: "markdown",
+    };
+
+    expect(parseDocumentPayload(markdown).blocks[0]).toMatchObject({
+      content: "---\ntitle: Demo\n---",
+      data: { flavor: "frontmatter", kind: "markdown", language: "" },
+      richText: null,
+      type: "markdown",
+    });
+
+    const missingFlavor = structuredClone(markdown);
+    delete (missingFlavor.blocks[0].data as Record<string, unknown>).flavor;
+    const invalidLanguage = structuredClone(markdown);
+    (invalidLanguage.blocks[0].data as Record<string, unknown>).language = 1;
+    const missingData = structuredClone(markdown);
+    missingData.blocks[0].data = null;
+    const mismatchedType = structuredClone(markdown);
+    mismatchedType.blocks[0].type = "paragraph";
+
+    expect(() => parseDocumentPayload(missingFlavor)).toThrow(WorkspacePayloadValidationError);
+    expect(() => parseDocumentPayload(invalidLanguage)).toThrow(WorkspacePayloadValidationError);
+    expect(() => parseDocumentPayload(missingData)).toThrow(WorkspacePayloadValidationError);
+    expect(() => parseDocumentPayload(mismatchedType)).toThrow(WorkspacePayloadValidationError);
   });
 });
 

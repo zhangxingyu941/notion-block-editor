@@ -1,4 +1,13 @@
-import type { Block, BlockComment, BlockData, BlockType, EditorDocument, EditorWorkspace, HeadingLevel } from "./block";
+import {
+  isMarkdownBlockData,
+  type Block,
+  type BlockComment,
+  type BlockData,
+  type BlockType,
+  type EditorDocument,
+  type EditorWorkspace,
+  type HeadingLevel,
+} from "./block";
 import { createDefaultBlockData, createDefaultDocument } from "./documentOperations";
 import { createDefaultWorkspace } from "./workspaceDocuments";
 import type { StoredBlock, StoredBlockComment, StoredDocument, StoredWorkspace } from "./workspaceTypes";
@@ -14,7 +23,7 @@ function isBlockType(type: unknown): type is Block["type"] {
   return type === "paragraph" || type === "heading" || type === "todo" || type === "quote" || type === "code" ||
     type === "image" || type === "file" || type === "table" || type === "kanban" || type === "divider" ||
     type === "bulletedList" || type === "numberedList" || type === "toggle" || type === "formula" ||
-    type === "linkCard";
+    type === "linkCard" || type === "markdown";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -26,6 +35,10 @@ function normalizeHeadingLevel(value: unknown): HeadingLevel {
 }
 
 function normalizeBlockData(type: BlockType, data: unknown): BlockData | null {
+  if (type === "markdown") {
+    return isMarkdownBlockData(data) ? structuredClone(data) : createDefaultBlockData(type);
+  }
+
   if ((type === "image" || type === "file") && isRecord(data) && data.kind === type) {
     if (
       typeof data.key === "string" &&

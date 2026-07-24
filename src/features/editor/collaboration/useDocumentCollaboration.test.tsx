@@ -293,7 +293,7 @@ describe("useDocumentCollaboration", () => {
     const onRemotePatches = vi.fn();
     const baseDocument = createDefaultWorkspace(1000).documents[0];
     const blockId = baseDocument.blocks[0].id;
-    const headingDocument = changeBlockType(baseDocument, blockId, "heading", 1500, 1);
+    const headingDocument = changeBlockType(baseDocument, blockId, "heading", 1500, { headingLevel: 1 });
     const { rerender, unmount } = renderHook(
       ({ currentDocument }) =>
         useDocumentCollaboration({
@@ -313,7 +313,7 @@ describe("useDocumentCollaboration", () => {
     });
 
     rerender({
-      currentDocument: changeBlockType(headingDocument, blockId, "heading", 2000, 4),
+      currentDocument: changeBlockType(headingDocument, blockId, "heading", 2000, { headingLevel: 4 }),
     });
 
     expect(documentStructureMap.get(headingDocument.id)).toMatchObject({

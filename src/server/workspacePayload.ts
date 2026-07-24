@@ -8,6 +8,7 @@ import type {
   EditorWorkspace,
   HeadingLevel,
 } from "../features/editor/model/block";
+import { isMarkdownBlockData } from "../features/editor/model/block";
 import { isRichTextBlockType } from "../features/editor/model/documentOperations";
 import {
   RichTextValidationError,
@@ -32,6 +33,7 @@ const BLOCK_TYPES = new Set<BlockType>([
   "toggle",
   "formula",
   "linkCard",
+  "markdown",
 ]);
 
 const BLOCK_STATUSES = new Set<BlockStatus>(["unset", "todo", "in-progress", "review", "done"]);
@@ -122,6 +124,8 @@ function parseBlockPayload(value: unknown): Block {
     !isHeadingLevel(value.headingLevel) ||
     typeof value.content !== "string" ||
     !isBlockData(value.data) ||
+    (value.type === "markdown" && !isMarkdownBlockData(value.data)) ||
+    (value.type !== "markdown" && isMarkdownBlockData(value.data)) ||
     typeof value.checked !== "boolean" ||
     !Array.isArray(value.comments) ||
     !value.comments.every(isBlockComment) ||
@@ -253,6 +257,8 @@ function isBlockData(value: unknown): value is BlockData | null {
         typeof value.title === "string" &&
         typeof value.description === "string"
       );
+    case "markdown":
+      return isMarkdownBlockData(value);
     default:
       return false;
   }

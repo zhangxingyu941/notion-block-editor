@@ -11,6 +11,10 @@ export function createBlockId(now: number) {
 }
 
 export function createDefaultBlockData(type: BlockType): BlockData | null {
+  if (type === "markdown") {
+    return { flavor: "unknownExtension", kind: "markdown", language: "" };
+  }
+
   if (type === "table") {
     return {
       kind: "table",
@@ -298,7 +302,7 @@ export function changeBlockType(
   blockId: string,
   type: BlockType,
   now = Date.now(),
-  headingLevel: HeadingLevel = 1,
+  options: ChangeBlockTypeOptions = {},
 ): EditorDocument {
   let changed = false;
   const blocks = document.blocks.map((block) => {
@@ -307,20 +311,28 @@ export function changeBlockType(
     }
 
     changed = true;
+    const content = options.content ?? block.content;
     return {
       ...block,
       type,
-      headingLevel: type === "heading" ? headingLevel : 1,
+      content,
+      headingLevel: type === "heading" ? options.headingLevel ?? 1 : 1,
       checked: type === "todo" ? block.checked : false,
-      data: block.type === type ? block.data : createDefaultBlockData(type),
+      data: options.data ?? (block.type === type ? block.data : createDefaultBlockData(type)),
       richText: isRichTextBlockType(type)
-        ? block.richText ?? createRichTextFromPlainText(block.content)
+        ? block.richText ?? createRichTextFromPlainText(content)
         : null,
       updatedAt: now,
     };
   });
 
   return changed ? touchDocument(document, blocks, now) : document;
+}
+
+export interface ChangeBlockTypeOptions {
+  content?: string;
+  data?: BlockData | null;
+  headingLevel?: HeadingLevel;
 }
 
 export function updateBlockData(

@@ -400,7 +400,7 @@ export function EditorPage({
   const handleChangeType = useCallback(
     (blockId: string, type: BlockType, headingLevel?: HeadingLevel) => {
       applyActiveDocumentChange((current) =>
-        changeBlockType(current, blockId, type, Date.now(), headingLevel),
+        changeBlockType(current, blockId, type, Date.now(), { headingLevel }),
       );
     },
     [applyActiveDocumentChange],
