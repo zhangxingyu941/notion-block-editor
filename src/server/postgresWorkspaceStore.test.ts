@@ -148,6 +148,29 @@ describe("PostgresWorkspaceStore", () => {
     });
   });
 
+  it("preserves an existing document revision during a legacy workspace save", async () => {
+    await seedUser(pool, "owner-1", "owner@example.com", "Owner");
+    await store.ensurePersonalWorkspace("owner-1", "Owner workspace");
+    const workspace = await store.loadWorkspace("owner-1", "workspace-test");
+    const documentId = workspace.content.documents[0].id;
+
+    await pool.query(
+      `UPDATE editor_documents
+       SET revision = 7
+       WHERE workspace_id = $1 AND id = $2`,
+      ["workspace-test", documentId],
+    );
+
+    await store.saveWorkspace("owner-1", "workspace-test", workspace.content);
+
+    await expect(pool.query(
+      `SELECT revision
+       FROM editor_documents
+       WHERE workspace_id = $1 AND id = $2`,
+      ["workspace-test", documentId],
+    )).resolves.toMatchObject({ rows: [{ revision: 7 }] });
+  });
+
   it("omits an ungranted private document from a workspace member snapshot", async () => {
     await seedUser(pool, "owner-1", "owner@example.com", "Owner");
     await seedUser(pool, "editor-1", "editor@example.com", "Editor");

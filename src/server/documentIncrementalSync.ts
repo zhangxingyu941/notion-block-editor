@@ -32,12 +32,31 @@ interface StoredRelationshipRow {
   position: number;
 }
 
+export interface SyncDocumentResult {
+  changed: boolean;
+  document: EditorDocument;
+}
+
 export async function syncDocumentContents(
   executor: QueryExecutor,
   workspaceId: string,
   document: EditorDocument,
   serverUpdatedAt: number,
 ): Promise<EditorDocument> {
+  return (await syncDocumentContentsWithChange(
+    executor,
+    workspaceId,
+    document,
+    serverUpdatedAt,
+  )).document;
+}
+
+export async function syncDocumentContentsWithChange(
+  executor: QueryExecutor,
+  workspaceId: string,
+  document: EditorDocument,
+  serverUpdatedAt: number,
+): Promise<SyncDocumentResult> {
   const normalized = normalizeDocumentForStorage(document);
   const [blockResult, commentResult, relationshipResult] = await Promise.all([
     executor.query(
@@ -109,8 +128,10 @@ export async function syncDocumentContents(
   }
 
   const incomingIds = new Set(normalized.blocks.map((block) => block.id));
+  let changed = false;
   for (const current of currentBlocks.values()) {
     if (!incomingIds.has(current.id)) {
+      changed = true;
       await executor.query(
         "DELETE FROM editor_blocks WHERE workspace_id = $1 AND id = $2",
         [workspaceId, current.id],
@@ -121,11 +142,14 @@ export async function syncDocumentContents(
   const persistedBlocks: Block[] = [];
   for (const [position, block] of normalized.blocks.entries()) {
     const current = currentBlocks.get(block.id);
-    const changed = !current || !samePersistedBlock(current, block, position);
+    const blockChanged = !current || !samePersistedBlock(current, block, position);
+    if (blockChanged) {
+      changed = true;
+    }
     const persistedBlock: Block = {
       ...block,
       createdAt: current?.created_at ?? block.createdAt,
-      updatedAt: changed
+      updatedAt: blockChanged
         ? Math.max(serverUpdatedAt, block.updatedAt)
         : current.updated_at,
     };
@@ -133,18 +157,25 @@ export async function syncDocumentContents(
 
     if (!current) {
       await insertBlock(executor, workspaceId, document.id, persistedBlock, position);
-    } else if (changed) {
+    } else if (blockChanged) {
       await updateBlock(executor, workspaceId, persistedBlock, position);
     }
 
-    await syncBlockComments(executor, workspaceId, persistedBlock, currentComments);
-    await syncBlockRelationships(executor, workspaceId, persistedBlock, currentChildren);
+    if (await syncBlockComments(executor, workspaceId, persistedBlock, currentComments)) {
+      changed = true;
+    }
+    if (await syncBlockRelationships(executor, workspaceId, persistedBlock, currentChildren)) {
+      changed = true;
+    }
   }
 
   return {
-    ...normalized,
-    blocks: persistedBlocks,
-    updatedAt: serverUpdatedAt,
+    changed,
+    document: {
+      ...normalized,
+      blocks: persistedBlocks,
+      updatedAt: serverUpdatedAt,
+    },
   };
 }
 
@@ -237,9 +268,11 @@ async function syncBlockComments(
   block: Block,
   currentComments: Map<string, StoredCommentRow>,
 ) {
+  let changed = false;
   const incomingIds = new Set(block.comments.map((comment) => comment.id));
   for (const current of currentComments.values()) {
     if (current.block_id === block.id && !incomingIds.has(current.id)) {
+      changed = true;
       await executor.query(
         "DELETE FROM block_comments WHERE workspace_id = $1 AND id = $2",
         [workspaceId, current.id],
@@ -258,6 +291,7 @@ async function syncBlockComments(
       comment.resolvedAt ?? null,
     ];
     if (!current) {
+      changed = true;
       await executor.query(
         `INSERT INTO block_comments
          (workspace_id, id, block_id, author, body, time_label, created_at, resolved, resolved_at)
@@ -265,6 +299,7 @@ async function syncBlockComments(
         [workspaceId, comment.id, block.id, ...values],
       );
     } else if (!sameComment(current, comment)) {
+      changed = true;
       await executor.query(
         `UPDATE block_comments
          SET author = $1, body = $2, time_label = $3, created_at = $4, resolved = $5, resolved_at = $6
@@ -273,6 +308,7 @@ async function syncBlockComments(
       );
     }
   }
+  return changed;
 }
 
 async function syncBlockRelationships(
@@ -283,7 +319,7 @@ async function syncBlockRelationships(
 ) {
   const children = block.children;
   if (sameArray(currentChildren.get(block.id) ?? [], children)) {
-    return;
+    return false;
   }
 
   await executor.query(
@@ -297,6 +333,7 @@ async function syncBlockRelationships(
       [workspaceId, block.id, childId, position],
     );
   }
+  return true;
 }
 
 function sameComment(current: StoredCommentRow, comment: BlockComment) {

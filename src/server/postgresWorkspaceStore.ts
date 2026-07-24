@@ -24,6 +24,7 @@ import {
   readStoredRichText,
 } from "./richTextBlockStorage";
 import { projectRichTextContent } from "../shared/richText";
+import { syncDocumentContentsWithChange } from "./documentIncrementalSync";
 
 export type WorkspaceRole = SharedWorkspaceRole;
 
@@ -522,9 +523,10 @@ export class PostgresWorkspaceStore {
         [access.workspaceId],
       );
       const documentAuthorsResult = await client.query(
-        `SELECT id, created_by, public_id
+        `SELECT id, created_by, public_id, title, template_id, pinned, position, updated_at, revision
          FROM editor_documents
-         WHERE workspace_id = $1`,
+         WHERE workspace_id = $1
+         FOR UPDATE`,
         [access.workspaceId],
       );
       const persistedDocuments = new Map(
@@ -533,6 +535,12 @@ export class PostgresWorkspaceStore {
           {
             createdBy: String(row.created_by),
             publicId: String(row.public_id),
+            pinned: row.pinned === null ? null : Boolean(row.pinned),
+            position: Number(row.position),
+            revision: Number(row.revision),
+            templateId: row.template_id === null ? null : String(row.template_id),
+            title: String(row.title),
+            updatedAt: Number(row.updated_at),
           },
         ]),
       );
@@ -541,45 +549,91 @@ export class PostgresWorkspaceStore {
         "UPDATE editor_workspaces SET updated_at = $1 WHERE id = $2",
         [workspace.updatedAt, access.workspaceId],
       );
-      await client.query(
-        "DELETE FROM editor_documents WHERE workspace_id = $1",
-        [access.workspaceId],
-      );
+
+      const incomingDocumentIds = new Set(workspace.documents.map((document) => document.id));
+      for (const documentId of persistedDocuments.keys()) {
+        if (!incomingDocumentIds.has(documentId)) {
+          await client.query(
+            "DELETE FROM editor_documents WHERE workspace_id = $1 AND id = $2",
+            [access.workspaceId, documentId],
+          );
+        }
+      }
 
       for (const [
         documentPosition,
         document,
       ] of workspace.documents.entries()) {
         const persistedDocument = persistedDocuments.get(document.id);
-        await this.insertDocument(
-          client,
-          access.workspaceId,
-          persistedDocument?.createdBy ?? userId,
-          persistedDocument?.publicId ?? `document-${randomUUID()}`,
-          document,
-          documentPosition,
-        );
-      }
-
-      for (const document of workspace.documents) {
-        for (const block of document.blocks) {
-          for (const [childPosition, childId] of block.children.entries()) {
-            await client.query(
-              `INSERT INTO block_relationships (workspace_id, parent_block_id, child_block_id, position)
-               VALUES ($1, $2, $3, $4)`,
-              [access.workspaceId, block.id, childId, childPosition],
-            );
-          }
+        if (!persistedDocument) {
+          await this.insertDocument(
+            client,
+            access.workspaceId,
+            userId,
+            `document-${randomUUID()}`,
+            document,
+            documentPosition,
+          );
+          await syncDocumentContentsWithChange(
+            client,
+            access.workspaceId,
+            document,
+            document.updatedAt,
+          );
+          await this.insertDocumentVersion(
+            client,
+            access.workspaceId,
+            userId,
+            document,
+          );
+          continue;
         }
-      }
 
-      for (const document of workspace.documents) {
-        await this.insertDocumentVersion(
+        const serverUpdatedAt = Math.max(
+          this.now(),
+          persistedDocument.updatedAt + 1,
+          document.updatedAt,
+        );
+        const synced = await syncDocumentContentsWithChange(
           client,
           access.workspaceId,
-          userId,
-          document,
+          { ...document, updatedAt: serverUpdatedAt },
+          serverUpdatedAt,
         );
+        const metadataChanged = persistedDocument.title !== document.title
+          || persistedDocument.templateId !== (document.templateId ?? null)
+          || persistedDocument.pinned !== (document.pinned ?? null)
+          || persistedDocument.position !== documentPosition;
+        const changed = synced.changed || metadataChanged;
+        const persistedUpdatedAt = changed ? serverUpdatedAt : persistedDocument.updatedAt;
+        const persistedContent = { ...synced.document, updatedAt: persistedUpdatedAt };
+
+        if (changed) {
+          await client.query(
+            `UPDATE editor_documents
+             SET public_id = $1, created_by = $2, title = $3, template_id = $4, pinned = $5,
+                 position = $6, revision = $7, updated_at = $8
+             WHERE workspace_id = $9 AND id = $10`,
+            [
+              persistedDocument.publicId,
+              persistedDocument.createdBy,
+              persistedContent.title,
+              persistedContent.templateId ?? null,
+              persistedContent.pinned ?? null,
+              documentPosition,
+              persistedDocument.revision + 1,
+              persistedUpdatedAt,
+              access.workspaceId,
+              document.id,
+            ],
+          );
+          await this.insertDocumentVersion(
+            client,
+            access.workspaceId,
+            userId,
+            persistedContent,
+          );
+        }
       }
 
       const documentIds = new Set(
