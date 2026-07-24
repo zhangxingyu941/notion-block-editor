@@ -1,3 +1,4 @@
+@import "katex/dist/katex.min.css";
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -3579,6 +3580,102 @@ textarea:focus-visible {
   border-radius: 6px;
   background: #f5f3ff;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.markdown-block-editor,
+.markdown-preview,
+.mermaid-preview {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.markdown-block-tabs {
+  align-self: flex-start;
+  min-width: 132px;
+}
+
+.markdown-preview {
+  color: var(--ink);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.markdown-preview p,
+.markdown-preview h1,
+.markdown-preview h2,
+.markdown-preview h3,
+.markdown-preview h4,
+.markdown-preview h5,
+.markdown-preview h6,
+.markdown-preview li,
+.markdown-preview td,
+.markdown-preview th {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-preview table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.markdown-preview th,
+.markdown-preview td {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.markdown-preview pre,
+.markdown-preview code,
+.markdown-source-preview,
+.markdown-source-preview code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.markdown-preview pre,
+.markdown-source-preview {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #f7f7f8;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.88rem;
+}
+
+.markdown-source-editor {
+  width: 100%;
+  min-width: 0;
+  min-height: 140px;
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+  resize: vertical;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mermaid-preview {
+  min-height: 44px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.mermaid-preview > div {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.mermaid-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 
 .link-card-block {
