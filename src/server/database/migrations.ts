@@ -114,6 +114,7 @@ const STRUCTURED_RICH_TEXT_MIGRATION_ID = "2026-07-22-structured-rich-text";
 const DOCUMENT_ATTACHMENT_RESERVATIONS_MIGRATION_ID =
   "2026-07-22-document-attachment-reservations";
 const EDITOR_BLOCK_TYPES_MIGRATION_ID = "2026-07-23-editor-block-types";
+const MARKDOWN_BLOCK_TYPES_MIGRATION_ID = "2026-07-24-markdown-block-types";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -405,6 +406,17 @@ const EDITOR_BLOCK_TYPES_SCHEMA = [
      'paragraph', 'heading', 'todo', 'quote', 'code',
      'image', 'file', 'table', 'kanban', 'divider',
      'bulletedList', 'numberedList', 'toggle', 'formula', 'linkCard'
+   ))`,
+];
+
+const MARKDOWN_BLOCK_TYPES_SCHEMA = [
+  "ALTER TABLE editor_blocks DROP CONSTRAINT editor_blocks_type_check",
+  `ALTER TABLE editor_blocks
+   ADD CONSTRAINT editor_blocks_type_check
+   CHECK (type IN (
+     'paragraph', 'heading', 'todo', 'quote', 'code',
+     'image', 'file', 'table', 'kanban', 'divider',
+     'bulletedList', 'numberedList', 'toggle', 'formula', 'linkCard', 'markdown'
    ))`,
 ];
 
@@ -777,6 +789,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [EDITOR_BLOCK_TYPES_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const markdownBlockTypesResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [MARKDOWN_BLOCK_TYPES_MIGRATION_ID],
+    );
+
+    if (markdownBlockTypesResult.rows.length === 0) {
+      for (const statement of MARKDOWN_BLOCK_TYPES_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [MARKDOWN_BLOCK_TYPES_MIGRATION_ID, Date.now()],
       );
     }
 

@@ -208,6 +208,23 @@ describe("Yjs workspace mapping", () => {
     });
   });
 
+  it("deep-clones Markdown source data in structure records", () => {
+    const document = createDefaultWorkspace(1000).documents[0];
+    const markdown = changeBlockType(document, document.blocks[0].id, "markdown", 2000, {
+      content: "```vega\n{\"mark\": \"bar\"}\n```",
+      data: { flavor: "unknownExtension", kind: "markdown", language: "vega" },
+    });
+    const record = createDocumentStructureRecord(markdown);
+
+    expect(record.blocks[0]).toMatchObject({
+      content: markdown.blocks[0].content,
+      data: markdown.blocks[0].data,
+      richText: null,
+      type: "markdown",
+    });
+    expect(record.blocks[0].data).not.toBe(markdown.blocks[0].data);
+  });
+
   it("creates remote document structure patches only from newer snapshots", () => {
     const localDocument = createDefaultWorkspace(1000).documents[0];
     const remoteDocument = insertBlockAfter(localDocument, localDocument.blocks[0].id, 3000, "block-remote");

@@ -97,6 +97,44 @@ describe("createSharedDocumentSnapshot", () => {
     expect(sharedLink).not.toBe(document.blocks[3].data);
   });
 
+  it("shares Markdown source and data without private fields", () => {
+    const document: EditorDocument = {
+      blocks: [{
+        ...documentFixture().blocks[0],
+        assignee: "internal-owner",
+        comments: [{
+          author: "internal",
+          body: "private",
+          createdAt: 1,
+          id: "comment-private",
+          resolved: false,
+          time: "now",
+        }],
+        content: "```vega\n{\"mark\": \"bar\"}\n```",
+        data: { flavor: "unknownExtension", kind: "markdown", language: "vega" },
+        id: "markdown-1",
+        richText: null,
+        type: "markdown",
+      }],
+      id: "document-1",
+      title: "Markdown share",
+      updatedAt: 10,
+    };
+
+    const snapshot = createSharedDocumentSnapshot(document, {
+      expiresAt: 100_000,
+      signedAttachmentUrls: new Map(),
+    });
+
+    expect(snapshot.document.blocks[0]).toMatchObject({
+      content: document.blocks[0].content,
+      data: document.blocks[0].data,
+      richText: null,
+      type: "markdown",
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("private");
+  });
+
   it("keeps public formatting while degrading mention targets to text", () => {
     const document = documentFixture();
     document.blocks[0] = {

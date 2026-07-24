@@ -16,6 +16,7 @@ import type {
   EditorDocument,
   HeadingLevel,
 } from "./block";
+import { isMarkdownBlockData } from "./block";
 
 export const NEXUS_BLOCK_CLIPBOARD_MIME = "application/x-nexus-blocks+json";
 
@@ -36,6 +37,7 @@ const BLOCK_TYPES = new Set<BlockType>([
   "toggle",
   "formula",
   "linkCard",
+  "markdown",
 ]);
 const BLOCK_STATUSES = new Set<BlockStatus>(["unset", "todo", "in-progress", "review", "done"]);
 
@@ -389,6 +391,9 @@ function parseClipboardData(value: unknown): ClipboardBlockData | undefined {
     const url = normalizeRichTextLink(value.url);
     return url ? { description: value.description, kind: "linkCard", title: value.title, url } : undefined;
   }
+  if (value.kind === "markdown" && isMarkdownBlockData(value)) {
+    return structuredClone(value);
+  }
   if (value.kind === "table" && Array.isArray(value.columns) && Array.isArray(value.rows)) {
     const columns = value.columns.map((column) => isRecord(column) && typeof column.id === "string" && typeof column.name === "string"
       ? { id: column.id, name: column.name }
@@ -496,6 +501,9 @@ function hasValidInsertedTree(document: EditorDocument, insertedBlocks: Block[])
 }
 
 function blockToSafeHtml(block: ClipboardBlockSnapshot): string {
+  if (block.type === "markdown") {
+    return `<pre><code>${escapeHtml(block.content)}</code></pre>`;
+  }
   const content = block.richText ? richTextToSafeHtml(block.richText) : escapeHtml(block.content || attachmentName(block.data) || "");
   if (block.type === "heading") {
     return `<h${block.headingLevel}>${content}</h${block.headingLevel}>`;

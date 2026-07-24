@@ -43,6 +43,32 @@ function documentWith(blocks: Block[]): EditorDocument {
 }
 
 describe("block clipboard", () => {
+  it("round-trips Markdown source and data without rich text", () => {
+    const markdown = block("markdown", {
+      content: "```vega\n{\"mark\": \"bar\"}\n```",
+      data: { flavor: "unknownExtension", kind: "markdown", language: "vega" },
+      richText: null,
+      type: "markdown",
+    });
+    const payload = createBlockClipboardPayload(documentWith([markdown]), ["markdown"], "workspace-a", 100);
+    const parsed = parseBlockClipboardPayload(structuredClone(payload));
+
+    expect(parsed.payload).not.toBeNull();
+    const [materialized] = materializeClipboardBlocks(parsed.payload!, {
+      nextId: () => "markdown-copy",
+      now: 200,
+      targetWorkspaceId: "workspace-b",
+    });
+    expect(materialized).toMatchObject({
+      content: markdown.content,
+      data: markdown.data,
+      richText: null,
+      type: "markdown",
+    });
+    expect(clipboardPayloadToSafeHtml(payload)).toContain("<pre><code>");
+    expect(clipboardPayloadToSafeHtml(payload)).toContain("&quot;mark&quot;");
+  });
+
   it("serializes selected root subtrees without comments, timestamps, or object keys", () => {
     const document = documentWith([
       block("parent", {

@@ -308,7 +308,7 @@ describe("authentication database migration", () => {
       ["markdown-workspace", "markdown-document", "markdown-public", "markdown-owner", "Markdown", 0, 1000],
     );
 
-    for (const [index, type] of ["divider", "bulletedList", "numberedList", "toggle", "formula", "linkCard"].entries()) {
+    for (const [index, type] of ["divider", "bulletedList", "numberedList", "toggle", "formula", "linkCard", "markdown"].entries()) {
       await pool.query(
         `INSERT INTO editor_blocks
            (workspace_id, id, document_id, type, heading_level, content, rich_text, data, checked, assignee, due_date,

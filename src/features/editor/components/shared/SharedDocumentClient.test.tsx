@@ -15,6 +15,15 @@ const snapshot = {
       parentId: null,
       richText: createRichTextFromPlainText("公开正文"),
       type: "paragraph" as const,
+    }, {
+      children: [],
+      content: "```vega\n{\"mark\": \"bar\"}\n```",
+      data: { flavor: "unknownExtension" as const, kind: "markdown" as const, language: "vega" },
+      headingLevel: 1 as const,
+      id: "markdown-1",
+      parentId: null,
+      richText: null,
+      type: "markdown" as const,
     }],
     title: "公开方案",
   },
@@ -35,6 +44,8 @@ describe("SharedDocumentClient", () => {
     expect(screen.getByRole("status")).toHaveTextContent("正在加载分享文档");
     expect(await screen.findByRole("heading", { name: "公开方案" })).toBeInTheDocument();
     expect(screen.getByText("公开正文")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "预览" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "源码" })).toBeInTheDocument();
     expect(screen.getByText("Nexus")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "分享" })).not.toBeInTheDocument();
     expect(screen.queryByRole("toolbar", { name: "当前块操作" })).not.toBeInTheDocument();

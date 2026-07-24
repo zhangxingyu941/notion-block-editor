@@ -391,13 +391,10 @@ describe("PostgresWorkspaceStore", () => {
     const workspace = createWorkspaceDocument(createDefaultWorkspace(1000), 2000, "数据库文档");
     workspace.documents[0].blocks[0] = {
       ...workspace.documents[0].blocks[0],
-      data: {
-        kind: "table",
-        columns: [{ id: "name", name: "名称" }],
-        rows: [{ id: "row-1", cells: { name: "数据库路线图" } }],
-      },
+      content: "```vega\n{\"mark\": \"bar\"}\n```",
+      data: { flavor: "unknownExtension", kind: "markdown", language: "vega" },
       richText: null,
-      type: "table",
+      type: "markdown",
     };
     workspace.documents[0].blocks[0].comments = [
       {
@@ -417,6 +414,12 @@ describe("PostgresWorkspaceStore", () => {
     expect(loaded).toMatchObject({
       content: workspace,
       summary: { id: "workspace-test", role: "owner" },
+    });
+    expect(loaded.content.documents[0].blocks[0]).toMatchObject({
+      content: workspace.documents[0].blocks[0].content,
+      data: workspace.documents[0].blocks[0].data,
+      richText: null,
+      type: "markdown",
     });
 
     const tableCounts = await Promise.all([
