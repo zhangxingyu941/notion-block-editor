@@ -319,6 +319,51 @@ describe("authentication database migration", () => {
     }
   });
 
+  it("adds document revisions and idempotent write records", async () => {
+    await migrateDatabase(pool);
+    await pool.query(
+      `INSERT INTO app_users (id, email, display_name, created_at)
+       VALUES ('revision-owner', 'revision-owner@example.com', 'Revision owner', 1000)`,
+    );
+    await pool.query(
+      `INSERT INTO editor_workspaces (id, name, updated_at, created_at)
+       VALUES ('revision-workspace', 'Revision workspace', 1000, 1000)`,
+    );
+    await pool.query(
+      `INSERT INTO workspace_members (workspace_id, user_id, role, created_at)
+       VALUES ('revision-workspace', 'revision-owner', 'owner', 1000)`,
+    );
+    await pool.query(
+      `INSERT INTO editor_documents
+         (workspace_id, id, public_id, created_by, access_mode, title, position, updated_at)
+       VALUES ('revision-workspace', 'revision-document', 'public-revision-document',
+               'revision-owner', 'workspace', 'Revision', 0, 1000)`,
+    );
+
+    await expect(pool.query(
+      `SELECT revision
+       FROM editor_documents
+       WHERE workspace_id = $1 AND id = $2`,
+      ["revision-workspace", "revision-document"],
+    )).resolves.toMatchObject({ rows: [{ revision: 1 }] });
+
+    expect(await columnNames(pool, "document_write_requests")).toEqual([
+      "workspace_id",
+      "document_id",
+      "request_id",
+      "resulting_revision",
+      "response",
+      "created_at",
+    ]);
+
+    await migrateDatabase(pool);
+    const migration = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM schema_migrations WHERE id = $1",
+      ["2026-07-24-incremental-document-saves"],
+    );
+    expect(Number(migration.rows[0].count)).toBe(1);
+  });
+
   it("enforces provider account uniqueness", async () => {
     await migrateDatabase(pool);
     await pool.query(

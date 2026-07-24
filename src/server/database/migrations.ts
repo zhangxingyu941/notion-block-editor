@@ -115,6 +115,8 @@ const DOCUMENT_ATTACHMENT_RESERVATIONS_MIGRATION_ID =
   "2026-07-22-document-attachment-reservations";
 const EDITOR_BLOCK_TYPES_MIGRATION_ID = "2026-07-23-editor-block-types";
 const MARKDOWN_BLOCK_TYPES_MIGRATION_ID = "2026-07-24-markdown-block-types";
+const INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID =
+  "2026-07-24-incremental-document-saves";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -418,6 +420,24 @@ const MARKDOWN_BLOCK_TYPES_SCHEMA = [
      'image', 'file', 'table', 'kanban', 'divider',
      'bulletedList', 'numberedList', 'toggle', 'formula', 'linkCard', 'markdown'
    ))`,
+];
+
+const INCREMENTAL_DOCUMENT_SAVES_SCHEMA = [
+  "ALTER TABLE editor_documents ADD COLUMN revision BIGINT NOT NULL DEFAULT 1",
+  `CREATE TABLE document_write_requests (
+    workspace_id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    resulting_revision BIGINT NOT NULL,
+    response JSONB NOT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (workspace_id, document_id, request_id),
+    CONSTRAINT document_write_requests_document_fkey
+      FOREIGN KEY (workspace_id, document_id)
+      REFERENCES editor_documents(workspace_id, id)
+      ON DELETE CASCADE
+  )`,
+  "CREATE INDEX document_write_requests_created_idx ON document_write_requests(workspace_id, created_at)",
 ];
 
 async function migrateDocumentPermissions(client: PoolClient) {
@@ -805,6 +825,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [MARKDOWN_BLOCK_TYPES_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const incrementalDocumentSavesResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID],
+    );
+
+    if (incrementalDocumentSavesResult.rows.length === 0) {
+      for (const statement of INCREMENTAL_DOCUMENT_SAVES_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID, Date.now()],
       );
     }
 
