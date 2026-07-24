@@ -37,6 +37,7 @@ export function MarkdownTransferDialog({
   const [error, setError] = useState("");
   const [isBusy, setIsBusy] = useState(false);
   const hasErrors = preview?.diagnostics.some((diagnostic) => diagnostic.severity === "error") ?? false;
+  const warnings = preview?.diagnostics.filter((diagnostic) => diagnostic.severity === "warning") ?? [];
 
   const selectFile = async (selected: File | null) => {
     setFile(selected);
@@ -92,6 +93,15 @@ export function MarkdownTransferDialog({
               <strong>{preview.document.title}</strong>
               <span className="text-muted-foreground">{preview.document.blocks.length} blocks</span>
             </div>
+          ) : null}
+          {warnings.length > 0 ? (
+            <ul aria-label="Markdown 导入警告" className="grid gap-1 text-sm text-amber-700">
+              {warnings.map((warning, index) => (
+                <li key={`${warning.code}-${warning.line}-${warning.column}-${index}`}>
+                  第 {warning.line} 行，第 {warning.column} 列：{warning.message}
+                </li>
+              ))}
+            </ul>
           ) : null}
           {error ? <p className="text-sm text-destructive" role="alert">{error}</p> : null}
         </div>

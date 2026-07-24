@@ -8,6 +8,62 @@ import { MarkdownDocumentTransferService } from "./markdownDocumentTransferServi
 const encoder = new TextEncoder();
 
 describe("MarkdownDocumentTransferService", () => {
+  it("imports complete Markdown source with non-blocking preservation warnings", async () => {
+    const markdown = [
+      "# 完整文档",
+      "",
+      "```mermaid",
+      "flowchart TD",
+      "  A --> B",
+      "```",
+      "",
+      "Paragraph with $x^2$ and [^note].",
+      "",
+      "[^note]: 脚注内容",
+      "",
+      "<svg><script>alert(1)</script></svg>",
+      "",
+    ].join("\n");
+    const createDocument = vi.fn().mockResolvedValue({
+      access: { publicId: "public-complete", workspaceId: "workspace-1" },
+      document: { blocks: [], id: "document-complete", title: "完整文档", updatedAt: 10 },
+    });
+    const service = new MarkdownDocumentTransferService({
+      attachmentStore: { createAttachment: vi.fn() },
+      documentStore: { createDocument, deleteDocument: vi.fn(), loadDocument: vi.fn() },
+      idFactory: (() => {
+        let index = 0;
+        return () => `complete-${index++}`;
+      })(),
+      now: () => 10,
+      objectStorage: { deleteObject: vi.fn(), getObject: vi.fn(), putObject: vi.fn() },
+    });
+
+    const imported = await service.importDocument({
+      filename: "complete.md",
+      source: encoder.encode(markdown),
+      userId: "editor-1",
+      workspaceId: "workspace-1",
+    });
+
+    expect(imported.diagnostics).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "markdown_preserved", severity: "warning" }),
+    ]));
+    expect(createDocument).toHaveBeenCalledWith(
+      "editor-1",
+      "workspace-1",
+      expect.objectContaining({
+        blocks: expect.arrayContaining([
+          expect.objectContaining({ content: "```mermaid\nflowchart TD\n  A --> B\n```", type: "markdown" }),
+          expect.objectContaining({ content: "Paragraph with $x^2$ and [^note].", type: "markdown" }),
+          expect.objectContaining({ content: "[^note]: 脚注内容", type: "markdown" }),
+          expect.objectContaining({ content: "<svg><script>alert(1)</script></svg>", type: "markdown" }),
+        ]),
+      }),
+      0,
+    );
+  });
+
   it("reparses upload bytes and leaves no document after an attachment copy failure", async () => {
     const source = await createMarkdownArchive("# Imported\n\n![Diagram](assets/diagram.png)\n", [{
       bytes: encoder.encode("image"),

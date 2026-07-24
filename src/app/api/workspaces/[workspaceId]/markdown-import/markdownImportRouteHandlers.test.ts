@@ -59,6 +59,32 @@ describe("markdown import route", () => {
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ diagnostics: [expect.objectContaining({ code: "markdown_html_unsupported" })] });
   });
+
+  it("returns warning diagnostics with a successful import response", async () => {
+    const importDocument = vi.fn().mockResolvedValue({
+      diagnostics: [{
+        code: "markdown_preserved",
+        column: 1,
+        line: 1,
+        message: "Raw HTML was preserved",
+        severity: "warning",
+      }],
+      document: { id: "document-1", title: "Import" },
+      publicId: "public-1",
+    });
+    const handlers = createMarkdownImportRouteHandlers({
+      authStore: { getUserBySessionToken: vi.fn().mockResolvedValue({ id: "editor-1" }) },
+      transferService: { importDocument },
+    });
+
+    const response = await handlers.POST(markdownRequest("<div>safe source</div>"), "workspace-1");
+
+    expect(response.status).toBe(201);
+    await expect(response.json()).resolves.toMatchObject({
+      diagnostics: [expect.objectContaining({ code: "markdown_preserved", severity: "warning" })],
+      publicId: "public-1",
+    });
+  });
 });
 
 function markdownRequest(content: string) {
