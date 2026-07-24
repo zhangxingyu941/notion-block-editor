@@ -5,7 +5,8 @@ import type {
   CollaborationDocument,
   CollaborationPresence,
 } from "../collaboration/collaborationTypes";
-import type { BlockData, BlockStatus, BlockType, EditorDocument, HeadingLevel, MoveDirection } from "../model/block";
+import type { BlockData, BlockStatus, BlockType, EditorDocument, MoveDirection } from "../model/block";
+import type { ChangeBlockTypeOptions } from "../model/documentBlockOperations";
 import type { RichTextUpdate } from "@/shared/richText";
 import type { WorkspaceActivity, WorkspaceCollaborator } from "../model/workspaceOperations";
 import type {
@@ -62,7 +63,7 @@ interface DocumentEditorProps {
   onChangeContent: (blockId: string, content: string) => void;
   onChangeRichText: (blockId: string, update: RichTextUpdate) => void;
   onChangeTitle: (title: string) => void;
-  onChangeType: (blockId: string, type: BlockType, headingLevel?: HeadingLevel) => void;
+  onChangeType: (blockId: string, type: BlockType, options?: ChangeBlockTypeOptions) => void;
   onDelete: (blockId: string) => void;
   onFocusedBlock: () => void;
   onIndent: (blockId: string) => void;

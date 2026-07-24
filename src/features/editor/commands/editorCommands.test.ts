@@ -27,4 +27,18 @@ describe("editor commands", () => {
     expect(searchEditorCommands("一级标题").map((command) => command.id)).toContain("heading-1");
     expect(searchEditorCommands("######").map((command) => command.id)).toEqual(["heading-6"]);
   });
+
+  it("provides atomic Markdown and Mermaid insertion commands", () => {
+    expect(searchEditorCommands("markdown")[0]).toMatchObject({
+      id: "markdown",
+      initialData: { flavor: "unknownExtension", kind: "markdown", language: "" },
+      type: "markdown",
+    });
+    expect(searchEditorCommands("mermaid")[0]).toMatchObject({
+      id: "mermaid",
+      initialContent: "```mermaid\nflowchart TD\n  A --> B\n```",
+      initialData: { flavor: "mermaid", kind: "markdown", language: "mermaid" },
+      type: "markdown",
+    });
+  });
 });

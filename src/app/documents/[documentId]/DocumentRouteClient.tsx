@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AuthScreen } from "../../AuthScreen";
 import { DocumentEditor } from "@/features/editor/components/DocumentEditor";
-import type { BlockData, BlockStatus, BlockType, EditorDocument, HeadingLevel, MoveDirection } from "@/features/editor/model/block";
+import type { BlockData, BlockStatus, BlockType, EditorDocument, MoveDirection } from "@/features/editor/model/block";
 import type { RichTextUpdate } from "@/shared/richText";
 import {
   addBlockComment,
@@ -23,6 +23,7 @@ import {
   updateBlockRichText,
   updateBlockData,
   updateDocumentTitle,
+  type ChangeBlockTypeOptions,
 } from "@/features/editor/model/documentOperations";
 import { moveBlockRoots } from "@/features/editor/model/batchBlockOperations";
 import {
@@ -198,8 +199,8 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
         updateBlockRichText(current, blockId, update, now()),
       )}
       onChangeTitle={(title) => updateDocument((current) => updateDocumentTitle(current, title, now()))}
-      onChangeType={(blockId, type: BlockType, headingLevel?: HeadingLevel) => updateDocument((current) =>
-        changeBlockType(current, blockId, type, now(), { headingLevel }),
+      onChangeType={(blockId, type: BlockType, options: ChangeBlockTypeOptions = {}) => updateDocument((current) =>
+        changeBlockType(current, blockId, type, now(), options),
       )}
       onDelete={(blockId) => updateDocument((current) => deleteBlock(current, blockId, now()))}
       onFocusedBlock={() => undefined}

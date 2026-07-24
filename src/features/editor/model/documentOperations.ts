@@ -31,3 +31,4 @@ export {
   updateBlockData,
   updateDocumentTitle,
 } from "./documentBlockOperations";
+export type { ChangeBlockTypeOptions } from "./documentBlockOperations";

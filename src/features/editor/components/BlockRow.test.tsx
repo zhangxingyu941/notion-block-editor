@@ -32,6 +32,59 @@ const workspaceMembers: DatabaseWorkspaceMember[] = [
 ];
 
 describe("BlockRow mention menu", () => {
+  it("renders Markdown preview and source tabs without creating rich text", async () => {
+    const user = userEvent.setup();
+    const markdownBlock = {
+      ...baseBlock,
+      content: "```mermaid\nflowchart TD\n  A --> B\n```",
+      data: { flavor: "mermaid" as const, kind: "markdown" as const, language: "mermaid" },
+      richText: null,
+      type: "markdown" as const,
+    };
+
+    render(
+      <TooltipProvider>
+        <MentionSearchProvider value={() => []}>
+          <BlockRow
+            block={markdownBlock}
+            canIndent={false}
+            canOutdent={false}
+            collaborationDocument={null}
+            depth={0}
+            documentId="document-1"
+            focusRequest={false}
+            isFirst
+            isLast
+            isReadOnly={false}
+            onAddAfter={vi.fn()}
+            onAddBlockComment={vi.fn()}
+            onChangeBlockAssignee={vi.fn()}
+            onChangeBlockData={vi.fn()}
+            onChangeBlockDueDate={vi.fn()}
+            onChangeBlockStatus={vi.fn()}
+            onChangeContent={vi.fn()}
+            onChangeRichText={vi.fn()}
+            onChangeType={vi.fn()}
+            onDelete={vi.fn()}
+            onFocused={vi.fn()}
+            onIndent={vi.fn()}
+            onMove={vi.fn()}
+            onOutdent={vi.fn()}
+            onResolveBlockComment={vi.fn()}
+            onToggleTodo={vi.fn()}
+            sessionUser={{ id: "me", email: "me@example.com", displayName: "Me" }}
+            showBlockActions
+            workspaceId="ws-1"
+          />
+        </MentionSearchProvider>
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole("tab", { name: "预览" })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "源码" }));
+    expect(screen.getByRole("textbox", { name: "Markdown 源码" })).toHaveValue(markdownBlock.content);
+  });
+
   it("continues a list with another block of the same type", () => {
     const onAddAfter = vi.fn();
     const listBlock = { ...baseBlock, type: "bulletedList" as const, content: "First item", richText: null };

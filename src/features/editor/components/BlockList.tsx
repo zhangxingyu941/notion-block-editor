@@ -2,7 +2,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { RefObject } from "react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CollaborationDocument } from "../collaboration/collaborationTypes";
-import type { Block, BlockData, BlockStatus, BlockType, HeadingLevel } from "../model/block";
+import type { Block, BlockData, BlockStatus, BlockType } from "../model/block";
+import type { ChangeBlockTypeOptions } from "../model/documentBlockOperations";
 import type { BlockSelectionMode } from "../model/blockSelection";
 import type { RichTextUpdate } from "@/shared/richText";
 import type { EditorSessionUser } from "../session/sessionTypes";
@@ -23,7 +24,7 @@ interface BlockListProps {
   onChangeBlockData: (blockId: string, data: BlockData | null) => void;
   onChangeContent: (blockId: string, content: string) => void;
   onChangeRichText: (blockId: string, update: RichTextUpdate) => void;
-  onChangeType: (blockId: string, type: BlockType, headingLevel?: HeadingLevel) => void;
+  onChangeType: (blockId: string, type: BlockType, options?: ChangeBlockTypeOptions) => void;
   onDelete: (blockId: string) => void;
   onFocusedBlock: () => void;
   onIndent: (blockId: string) => void;

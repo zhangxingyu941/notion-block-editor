@@ -350,7 +350,7 @@ describe("workspace operations", () => {
           {
             ...block,
             content: "```plantuml\nAlice -> Bob\n```",
-            data: { flavor: "unsupported", kind: "markdown", language: "plantuml" },
+            data: { flavor: "unsupported", kind: "markdown", language: "plantuml" } as never,
             id: "invalid-markdown",
             richText: null,
             type: "markdown",

@@ -1,6 +1,7 @@
 import {
   Code2,
   Columns3,
+  FileCode2,
   FileText,
   Heading1,
   Heading2,
@@ -18,9 +19,10 @@ import {
   Sigma,
   Table2,
   Type,
+  Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { BlockType, HeadingLevel } from "../model/block";
+import type { BlockData, BlockType, HeadingLevel } from "../model/block";
 
 export type EditorCommandCategory = "text" | "list" | "media" | "data";
 
@@ -31,6 +33,8 @@ export interface EditorCommandDefinition {
   headingLevel?: HeadingLevel;
   icon: LucideIcon;
   id: string;
+  initialContent?: string;
+  initialData?: BlockData;
   label: string;
   markdown?: string;
   type: BlockType;
@@ -121,6 +125,27 @@ export const EDITOR_COMMANDS: EditorCommandDefinition[] = [
     label: "Quote",
     markdown: ">",
     type: "quote",
+  },
+  {
+    aliases: ["markdown", "Markdown", "源码", "markdown源码"],
+    category: "text",
+    description: "Markdown 源码块",
+    icon: FileCode2,
+    id: "markdown",
+    initialData: { flavor: "unknownExtension", kind: "markdown", language: "" },
+    label: "Markdown",
+    type: "markdown",
+  },
+  {
+    aliases: ["mermaid", "图表", "流程图"],
+    category: "text",
+    description: "Mermaid 图表源码",
+    icon: Workflow,
+    id: "mermaid",
+    initialContent: "```mermaid\nflowchart TD\n  A --> B\n```",
+    initialData: { flavor: "mermaid", kind: "markdown", language: "mermaid" },
+    label: "Mermaid",
+    type: "markdown",
   },
   {
     aliases: ["task", "待办"],

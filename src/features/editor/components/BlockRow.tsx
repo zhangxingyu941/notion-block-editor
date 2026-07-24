@@ -6,6 +6,7 @@ import { searchEditorCommands } from "../commands/editorCommands";
 import type { EditorCommandDefinition } from "../commands/editorCommands";
 import type { CollaborationDocument } from "../collaboration/collaborationTypes";
 import type { Block, BlockData, BlockStatus, BlockType, HeadingLevel, MoveDirection } from "../model/block";
+import type { ChangeBlockTypeOptions } from "../model/documentBlockOperations";
 import type { BlockSelectionMode } from "../model/blockSelection";
 import { createRichTextFromPlainText, type RichTextUpdate } from "@/shared/richText";
 import type { EditorSessionUser } from "../session/sessionTypes";
@@ -18,6 +19,7 @@ import { BlockCommentsPopover } from "./blocks/BlockCommentsPopover";
 import { BlockControls } from "./blocks/BlockControls";
 import { BlockMetaStrip } from "./blocks/BlockMetaStrip";
 import { KanbanBlockEditor } from "./blocks/KanbanBlockEditor";
+import { MarkdownBlockEditor } from "./blocks/MarkdownBlockEditor";
 import { TableBlockEditor } from "./blocks/TableBlockEditor";
 import {
   DividerEditor,
@@ -56,7 +58,7 @@ interface BlockRowProps {
   onChangeBlockData: (blockId: string, data: BlockData | null) => void;
   onChangeContent: (blockId: string, content: string) => void;
   onChangeRichText: (blockId: string, update: RichTextUpdate) => void;
-  onChangeType: (blockId: string, type: BlockType, headingLevel?: HeadingLevel) => void;
+  onChangeType: (blockId: string, type: BlockType, options?: ChangeBlockTypeOptions) => void;
   onDelete: (blockId: string) => void;
   onFocused: () => void;
   onIndent: (blockId: string) => void;
@@ -190,12 +192,12 @@ export function BlockRow({
     };
   }, [openMenu]);
 
-  const handleChangeType = (type: BlockType, headingLevel?: HeadingLevel) => {
+  const handleChangeType = (type: BlockType, options: ChangeBlockTypeOptions = {}) => {
     setOpenMenu(null);
     setRestoreEditorFocus(
       type === "paragraph" || type === "heading" || type === "todo" || type === "quote" || type === "code",
     );
-    onChangeType(block.id, type, headingLevel);
+    onChangeType(block.id, type, options);
   };
 
   const openSlashMenu = (anchor?: EditorPopoverAnchor) => {
@@ -211,7 +213,11 @@ export function BlockRow({
   };
 
   const handleSelectCommand = (command: EditorCommandDefinition) => {
-    handleChangeType(command.type, command.headingLevel);
+    handleChangeType(command.type, {
+      ...(command.headingLevel ? { headingLevel: command.headingLevel } : {}),
+      ...(command.initialContent !== undefined ? { content: command.initialContent } : {}),
+      ...(command.initialData ? { data: structuredClone(command.initialData) } : {}),
+    });
   };
 
   const handleSlashMenuKeyDown = (event: ReactKeyboardEvent) => {
@@ -453,7 +459,14 @@ export function BlockRow({
         ) : null}
 
         <div className="block-editor-content">
-          {block.type === "image" || block.type === "file" ? (
+          {block.type === "markdown" && block.data?.kind === "markdown" ? (
+            <MarkdownBlockEditor
+              content={block.content}
+              data={block.data}
+              isReadOnly={isReadOnly}
+              onChange={(content) => onChangeContent(block.id, content)}
+            />
+          ) : block.type === "image" || block.type === "file" ? (
             <AttachmentBlockEditor
               content={block.content}
               data={block.data?.kind === block.type ? block.data : null}
@@ -526,7 +539,7 @@ export function BlockRow({
               }}
               onEnter={() => onAddAfter(block.id)}
               onFocused={handleEditorFocused}
-              onMarkdownShortcut={(type, headingLevel) => onChangeType(block.id, type, headingLevel)}
+              onMarkdownShortcut={(type, headingLevel) => handleChangeType(type, headingLevel ? { headingLevel } : {})}
               onOpenCommandMenu={openSlashMenu}
               onOpenMentionMenu={openMentionMenu}
               onMentionApiReady={(api) => { mentionApiRef.current = api; }}
@@ -544,7 +557,7 @@ export function BlockRow({
               onChange={(content) => onChangeContent(block.id, content)}
               onEnter={() => onAddAfter(block.id)}
               onFocused={handleEditorFocused}
-              onMarkdownShortcut={(type, headingLevel) => onChangeType(block.id, type, headingLevel)}
+              onMarkdownShortcut={(type, headingLevel) => handleChangeType(type, headingLevel ? { headingLevel } : {})}
               onOpenCommandMenu={openSlashMenu}
               onComment={(selectedText) => {
                 if (!selectedText) {
@@ -557,7 +570,7 @@ export function BlockRow({
               sessionUser={cursorUser}
               variant="code"
             />
-          ) : (
+          ) : block.type === "paragraph" || block.type === "heading" || block.type === "quote" ? (
             <RichTextBlockEditor
               blockId={block.id}
               collaborationDocument={collaborationDocument}
@@ -570,7 +583,7 @@ export function BlockRow({
               }}
               onEnter={() => onAddAfter(block.id)}
               onFocused={handleEditorFocused}
-              onMarkdownShortcut={(type, headingLevel) => onChangeType(block.id, type, headingLevel)}
+              onMarkdownShortcut={(type, headingLevel) => handleChangeType(type, headingLevel ? { headingLevel } : {})}
               onOpenCommandMenu={openSlashMenu}
               onOpenMentionMenu={openMentionMenu}
               onMentionApiReady={(api) => { mentionApiRef.current = api; }}
@@ -585,7 +598,7 @@ export function BlockRow({
               sessionUser={cursorUser}
               variant={block.type}
             />
-          )}
+          ) : null}
 
           {block.type === "code" ? <span className="code-block-label">代码片段</span> : null}
 

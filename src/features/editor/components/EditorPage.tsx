@@ -5,7 +5,7 @@ import { useDocumentCollaboration } from "../collaboration/useDocumentCollaborat
 import { MentionSearchProvider } from "./MentionSearchContext";
 import { useMentionSearchFn } from "./commands/useMentionSearch";
 import type { WorkspaceSummary } from "../../../shared/workspace";
-import type { Block, BlockData, BlockStatus, BlockType, EditorDocument, EditorWorkspace, HeadingLevel, MoveDirection } from "../model/block";
+import type { Block, BlockData, BlockStatus, BlockType, EditorDocument, EditorWorkspace, MoveDirection } from "../model/block";
 import { projectRichTextContent, type RichTextUpdate } from "@/shared/richText";
 import {
   addBlockComment,
@@ -27,6 +27,7 @@ import {
   updateBlockRichText,
   updateBlockData,
   updateDocumentTitle,
+  type ChangeBlockTypeOptions,
 } from "../model/documentOperations";
 import {
   createBlockClipboardPayload,
@@ -398,9 +399,9 @@ export function EditorPage({
   );
 
   const handleChangeType = useCallback(
-    (blockId: string, type: BlockType, headingLevel?: HeadingLevel) => {
+    (blockId: string, type: BlockType, options: ChangeBlockTypeOptions = {}) => {
       applyActiveDocumentChange((current) =>
-        changeBlockType(current, blockId, type, Date.now(), { headingLevel }),
+        changeBlockType(current, blockId, type, Date.now(), options),
       );
     },
     [applyActiveDocumentChange],
