@@ -57,6 +57,7 @@ interface CurrentWorkspaceState {
   canWrite: boolean;
   content: EditorWorkspace;
   documentPublicIds: Record<string, string>;
+  documentRevisions: Record<string, number>;
   generation: number;
   revision: number;
   role: WorkspaceSummary["role"];
@@ -68,9 +69,19 @@ interface SaveRequest {
   content: EditorWorkspace;
   document: EditorDocument | null;
   documentPublicId: string | null;
+  expectedRevision: number;
   generation: number;
+  requestId: string;
   revision: number;
   workspaceId: string;
+}
+
+interface SaveBatch {
+  documentPublicId: string;
+  expectedRevision: number;
+  generation: number;
+  requestId: string;
+  revision: number;
 }
 
 export function useWorkspaceSession(
@@ -89,6 +100,7 @@ export function useWorkspaceSession(
   const generationRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const inFlightSaveRef = useRef<Promise<void> | null>(null);
+  const saveBatchRef = useRef<SaveBatch | null>(null);
   const transitionRef = useRef(false);
   const loadSequenceRef = useRef(0);
   const mountedRef = useRef(false);
@@ -111,12 +123,14 @@ export function useWorkspaceSession(
       canWrite,
       content: nextSnapshot.content,
       documentPublicIds: nextSnapshot.documentPublicIds ?? {},
+      documentRevisions: nextSnapshot.documentRevisions ?? {},
       generation: generationRef.current,
       revision: 0,
       role: nextSnapshot.summary.role,
       savedRevision: 0,
       workspaceId: nextSnapshot.summary.id,
     };
+    saveBatchRef.current = null;
     catalogRef.current = nextCatalog;
     setCatalog(nextCatalog);
     setSnapshot(nextSnapshot);
@@ -140,36 +154,60 @@ export function useWorkspaceSession(
         (document) => document.id === current.content.activeDocumentId,
       ) ?? null,
       documentPublicId: current.documentPublicIds[current.content.activeDocumentId] ?? null,
+      expectedRevision: current.documentRevisions[current.content.activeDocumentId] ?? 1,
       generation: current.generation,
+      requestId: "",
       revision: current.revision,
       workspaceId: current.workspaceId,
     };
+    if (repository.target === "remote" && documentRepository && request.documentPublicId) {
+      const previousBatch = saveBatchRef.current;
+      const sameBatch = previousBatch
+        && previousBatch.documentPublicId === request.documentPublicId
+        && previousBatch.expectedRevision === request.expectedRevision
+        && previousBatch.generation === request.generation
+        && previousBatch.revision === request.revision;
+      request.requestId = sameBatch ? previousBatch.requestId : createRequestId();
+      saveBatchRef.current = {
+        documentPublicId: request.documentPublicId,
+        expectedRevision: request.expectedRevision,
+        generation: request.generation,
+        requestId: request.requestId,
+        revision: request.revision,
+      };
+    }
     if (mountedRef.current) {
       setSaveStatus("saving");
     }
 
     const saving = (async () => {
       try {
-        const savedDocument = repository.target === "remote" && documentRepository
+        const savedSnapshot = repository.target === "remote" && documentRepository
           ? await saveRemoteDocument(documentRepository, request)
           : (await repository.save(request.workspaceId, request.content), null);
+        saveBatchRef.current = null;
         const latest = currentRef.current;
         if (latest?.workspaceId !== request.workspaceId
           || latest.generation !== request.generation) {
           return;
         }
 
+        const savedDocument = savedSnapshot?.document ?? null;
         const content = savedDocument && latest.content.activeDocumentId === savedDocument.id
           ? replaceWorkspaceDocument(latest.content, savedDocument)
           : latest.content;
+        const documentRevisions = savedSnapshot
+          ? { ...latest.documentRevisions, [savedSnapshot.document.id]: savedSnapshot.revision }
+          : latest.documentRevisions;
         currentRef.current = {
           ...latest,
           content,
+          documentRevisions,
           savedRevision: Math.max(latest.savedRevision, request.revision),
         };
         if (content !== latest.content && mountedRef.current) {
           setSnapshot((currentSnapshot) => currentSnapshot?.summary.id === request.workspaceId
-            ? { ...currentSnapshot, content }
+            ? { ...currentSnapshot, content, documentRevisions }
             : currentSnapshot);
         }
         if (latest.revision === request.revision && mountedRef.current) {
@@ -268,11 +306,23 @@ export function useWorkspaceSession(
             ...latest,
             canWrite: selected.access.canWrite,
             content: selectedContent,
+            documentRevisions: {
+              ...latest.documentRevisions,
+              [selected.document.id]: selected.revision,
+            },
           };
           if (mountedRef.current) {
             setActiveDocumentCanWrite(selected.access.canWrite);
             setSnapshot((currentSnapshot) => currentSnapshot?.summary.id === latest.workspaceId
-              ? { ...currentSnapshot, activeDocumentAccess: selected.access, content: selectedContent }
+              ? {
+                  ...currentSnapshot,
+                  activeDocumentAccess: selected.access,
+                  content: selectedContent,
+                  documentRevisions: {
+                    ...latest.documentRevisions,
+                    [selected.document.id]: selected.revision,
+                  },
+                }
               : currentSnapshot);
             setSaveStatus(selected.access.canWrite ? repository.target : "readonly");
           }
@@ -441,6 +491,10 @@ export function useWorkspaceSession(
         canWrite: created.access.canWrite,
         content,
         documentPublicIds,
+        documentRevisions: {
+          ...current.documentRevisions,
+          [created.document.id]: created.revision,
+        },
         savedRevision: current.revision,
       };
       if (mountedRef.current) {
@@ -451,6 +505,10 @@ export function useWorkspaceSession(
               activeDocumentAccess: created.access,
               content,
               documentPublicIds,
+              documentRevisions: {
+                ...current.documentRevisions,
+                [created.document.id]: created.revision,
+              },
             }
           : currentSnapshot);
         setSaveStatus(created.access.canWrite ? repository.target : "readonly");
@@ -514,6 +572,8 @@ export function useWorkspaceSession(
       const deleted = await documentRepository.delete(current.workspaceId, publicId);
       const documentPublicIds = { ...current.documentPublicIds };
       delete documentPublicIds[documentId];
+      const documentRevisions = { ...current.documentRevisions };
+      delete documentRevisions[documentId];
       const activeDocumentId = Object.entries(documentPublicIds).find(
         ([, candidatePublicId]) => candidatePublicId === deleted.activeDocumentPublicId,
       )?.[0];
@@ -531,6 +591,10 @@ export function useWorkspaceSession(
         canWrite: selected.access.canWrite,
         content,
         documentPublicIds,
+        documentRevisions: {
+          ...documentRevisions,
+          [selected.document.id]: selected.revision,
+        },
         savedRevision: current.revision,
       };
       if (mountedRef.current) {
@@ -541,6 +605,10 @@ export function useWorkspaceSession(
               activeDocumentAccess: selected.access,
               content,
               documentPublicIds,
+              documentRevisions: {
+                ...documentRevisions,
+                [selected.document.id]: selected.revision,
+              },
             }
           : currentSnapshot);
         setSaveStatus(selected.access.canWrite ? repository.target : "readonly");
@@ -661,11 +729,15 @@ async function hydrateRemoteDocument(
     throw new Error("文档公开标识缺失");
   }
 
-  const { access, document } = await documentRepository.load(publicId);
+  const { access, document, revision } = await documentRepository.load(publicId);
   return {
     ...snapshot,
     activeDocumentAccess: access,
     content: replaceWorkspaceDocument(snapshot.content, document),
+    documentRevisions: {
+      ...snapshot.documentRevisions,
+      [document.id]: revision,
+    },
   };
 }
 
@@ -676,8 +748,20 @@ async function saveRemoteDocument(
   if (!request.document || !request.documentPublicId) {
     throw new Error("文档公开标识缺失");
   }
-  const saved = await documentRepository.save(request.documentPublicId, request.document);
-  return saved.document;
+  const saved = await documentRepository.save(
+    request.documentPublicId,
+    request.document,
+    request.expectedRevision,
+    request.requestId,
+  );
+  return saved;
+}
+
+function createRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 function replaceWorkspaceDocument(

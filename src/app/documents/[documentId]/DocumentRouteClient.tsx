@@ -46,6 +46,12 @@ type DocumentRouteState =
   | { message: string; status: "failed" }
   | { snapshot: DocumentSnapshot; status: "ready" };
 
+interface SaveBatch {
+  editRevision: number;
+  expectedRevision: number;
+  requestId: string;
+}
+
 export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
   const repository = useMemo(() => createDocumentRepository(), []);
   const [routeState, setRouteState] = useState<DocumentRouteState>({ status: "loading" });
@@ -53,6 +59,8 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
   const [workspaceMembers, setWorkspaceMembers] = useState<DatabaseWorkspaceMember[]>([]);
   const documentRef = useRef<EditorDocument | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const editRevisionRef = useRef(0);
+  const saveBatchRef = useRef<SaveBatch | null>(null);
   const loadSequenceRef = useRef(0);
 
   const load = useCallback(async () => {
@@ -62,6 +70,8 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
       saveTimerRef.current = null;
     }
     documentRef.current = null;
+    editRevisionRef.current = 0;
+    saveBatchRef.current = null;
     setWorkspaceMembers([]);
     setRouteState({ status: "loading" });
 
@@ -101,13 +111,37 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
     };
   }, [load]);
 
-  const save = useCallback(async (document: EditorDocument) => {
+  const save = useCallback(async (
+    document: EditorDocument,
+    expectedRevision: number,
+    editRevision: number,
+  ) => {
+    const previousBatch = saveBatchRef.current;
+    const requestId = previousBatch
+      && previousBatch.editRevision === editRevision
+      && previousBatch.expectedRevision === expectedRevision
+      ? previousBatch.requestId
+      : createRequestId();
+    saveBatchRef.current = { editRevision, expectedRevision, requestId };
     setSaveStatus("saving");
     try {
-      const snapshot = await repository.save(publicId, document);
-      documentRef.current = snapshot.document;
-      setRouteState({ snapshot, status: "ready" });
-      setSaveStatus(snapshot.access.canWrite ? "remote" : "readonly");
+      const snapshot = await repository.save(publicId, document, expectedRevision, requestId);
+      saveBatchRef.current = null;
+      const hasNewerLocalEdit = editRevisionRef.current !== editRevision;
+      if (!hasNewerLocalEdit) {
+        documentRef.current = snapshot.document;
+      }
+      setRouteState((current) => current.status === "ready"
+        ? {
+            status: "ready",
+            snapshot: hasNewerLocalEdit
+              ? { ...current.snapshot, revision: snapshot.revision }
+              : snapshot,
+          }
+        : current);
+      if (!hasNewerLocalEdit) {
+        setSaveStatus(snapshot.access.canWrite ? "remote" : "readonly");
+      }
     } catch (error) {
       if (error instanceof ApiRequestError && error.status === 404) {
         setRouteState({ status: "unavailable" });
@@ -123,6 +157,9 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
     }
 
     const nextDocument = updater(documentRef.current);
+    const editRevision = editRevisionRef.current + 1;
+    editRevisionRef.current = editRevision;
+    const expectedRevision = routeState.snapshot.revision;
     documentRef.current = nextDocument;
     setRouteState((current) => current.status === "ready"
       ? { ...current, snapshot: { ...current.snapshot, document: nextDocument } }
@@ -133,7 +170,7 @@ export function DocumentRouteClient({ publicId }: DocumentRouteClientProps) {
     }
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      void save(nextDocument);
+      void save(nextDocument, expectedRevision, editRevision);
     }, 250);
   }, [routeState, save]);
 
@@ -236,4 +273,11 @@ function UnavailableDocument() {
       <p role="alert">文档不可用</p>
     </main>
   );
+}
+
+function createRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }

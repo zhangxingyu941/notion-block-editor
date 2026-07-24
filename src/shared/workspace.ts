@@ -23,6 +23,7 @@ export interface WorkspaceSnapshot {
   content: EditorWorkspace;
   activeDocumentAccess?: DocumentAccess;
   documentPublicIds?: Record<string, string>;
+  documentRevisions?: Record<string, number>;
 }
 
 export class WorkspaceNameValidationError extends Error {

@@ -8,6 +8,10 @@ export class ApiRequestError extends Error {
     readonly code: string,
     readonly retryAfterSeconds?: number,
     readonly status?: number,
+    readonly details?: {
+      revision?: number;
+      snapshot?: unknown;
+    },
   ) {
     super(message);
     this.name = "ApiRequestError";
@@ -39,7 +43,16 @@ export async function requestJson<T>(url: string, init: RequestInit): Promise<T>
       : isLegacyErrorPayload(payload)
         ? { code: "service_unavailable", error: payload.error }
       : { code: "service_unavailable", error: "工作区服务请求失败" };
-    throw new ApiRequestError(error.error, error.code, error.retryAfterSeconds, response.status);
+    throw new ApiRequestError(
+      error.error,
+      error.code,
+      error.retryAfterSeconds,
+      response.status,
+      {
+        ...(error.revision === undefined ? {} : { revision: error.revision }),
+        ...(error.snapshot === undefined ? {} : { snapshot: error.snapshot }),
+      },
+    );
   }
 
   return payload as T;

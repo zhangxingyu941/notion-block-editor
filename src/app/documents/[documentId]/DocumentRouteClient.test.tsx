@@ -68,6 +68,7 @@ const snapshot: DocumentSnapshot = {
     workspaceId: "workspace-1",
   },
   document,
+  revision: 1,
 };
 
 describe("DocumentRouteClient", () => {
@@ -107,7 +108,42 @@ describe("DocumentRouteClient", () => {
           richText: expect.objectContaining({ type: "doc" }),
         })],
       }),
+      1,
+      expect.any(String),
     ));
+  });
+
+  it("keeps local document content when a conditional save conflicts", async () => {
+    const user = userEvent.setup();
+    const repository = createRepository({
+      ...snapshot,
+      access: { ...snapshot.access, canWrite: true, role: "editor" as const },
+    });
+    vi.mocked(repository.save).mockRejectedValueOnce(new ApiRequestError(
+      "鏂囨。宸茶鍏朵粬鎴愮粡鏇存柊",
+      "document_revision_conflict",
+      undefined,
+      409,
+      {
+        revision: 2,
+        snapshot: { ...snapshot, document: { ...document, title: "Server update" } },
+      },
+    ));
+    documentRepositoryMock.createDocumentRepository.mockReturnValue(repository);
+    workspaceMemberRepositoryMock.loadWorkspaceMembers.mockResolvedValueOnce([]);
+
+    render(<DocumentRouteClient publicId="public-document-1" />);
+    await user.click(await screen.findByRole("button", { name: "Apply structured format" }));
+
+    await waitFor(() => expect(repository.save).toHaveBeenCalledWith(
+      "public-document-1",
+      expect.objectContaining({
+        blocks: expect.arrayContaining([expect.objectContaining({ richText: expect.anything() })]),
+      }),
+      1,
+      expect.any(String),
+    ));
+    expect(screen.queryByRole("heading", { name: "Server update" })).not.toBeInTheDocument();
   });
 
   it("shows the existing authentication flow when the document API returns 401", async () => {

@@ -20,6 +20,22 @@ describe("apiClient", () => {
     });
   });
 
+  it("preserves document conflict details from a structured API error", async () => {
+    const snapshot = { revision: 4, document: { id: "document-1" } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse({
+      code: "document_revision_conflict",
+      error: "文档已被其他成员更新，请重新加载后再提交",
+      revision: 4,
+      snapshot,
+    }, 409)));
+
+    await expect(requestJson("/api/documents/document-1", { method: "PUT" })).rejects.toMatchObject({
+      code: "document_revision_conflict",
+      details: { revision: 4, snapshot },
+      status: 409,
+    });
+  });
+
   it("normalizes transport failures as stable API errors", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     const request = requestJson("/api/test", { method: "GET" });

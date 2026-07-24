@@ -14,7 +14,7 @@ const access = {
   source: "workspace-owner" as const,
   workspaceId: "workspace-1",
 };
-const snapshot = { access, document };
+const snapshot = { access, document, revision: 1 };
 const policy = {
   accessMode: "private" as const,
   permissions: [{ role: "viewer" as const, userId: "editor-1" }],
@@ -33,7 +33,7 @@ describe("document repository", () => {
     const repository = createDocumentRepository();
 
     await expect(repository.load("public/document-1")).resolves.toEqual(snapshot);
-    await expect(repository.save("public/document-1", document)).resolves.toEqual(snapshot);
+    await expect(repository.save("public/document-1", document, 1, "save-request-1")).resolves.toEqual(snapshot);
 
     expect(fetchSpy).toHaveBeenNthCalledWith(
       1,
@@ -43,7 +43,10 @@ describe("document repository", () => {
     expect(fetchSpy).toHaveBeenNthCalledWith(
       2,
       "/api/documents/public%2Fdocument-1",
-      expect.objectContaining({ body: JSON.stringify({ document }), method: "PUT" }),
+      expect.objectContaining({
+        body: JSON.stringify({ document, expectedRevision: 1, requestId: "save-request-1" }),
+        method: "PUT",
+      }),
     );
   });
 

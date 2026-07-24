@@ -1,9 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "../persistence/apiClient";
 import type { WorkspaceCatalog, WorkspaceSnapshot, WorkspaceSummary } from "../../../shared/workspace";
 import { createDefaultWorkspace } from "../model/workspaceOperations";
 import type { WorkspaceRepository } from "../persistence/workspaceRepository";
-import type { DocumentRepository } from "../persistence/documentRepository";
+import type { DocumentRepository, DocumentSnapshot } from "../persistence/documentRepository";
 import { useWorkspaceSession } from "./useWorkspaceSession";
 
 describe("useWorkspaceSession", () => {
@@ -68,8 +69,70 @@ describe("useWorkspaceSession", () => {
     expect(documentRepository.save).toHaveBeenCalledWith(
       "public-document-a",
       expect.objectContaining({ id: document.id, updatedAt: 2000 }),
+      1,
+      expect.any(String),
     );
     expect(repository.save).not.toHaveBeenCalled();
+  });
+
+  it("keeps local edits on a revision conflict and reuses the request id on retry", async () => {
+    const workspace = createSnapshot("workspace-a", "Alpha", "owner", 1000);
+    const document = workspace.content.documents[0];
+    workspace.documentPublicIds = { [document.id]: "public-document-a" };
+    const repository = createRepository({
+      catalog: createCatalog(workspace.summary),
+      snapshots: { "workspace-a": workspace },
+      target: "remote",
+    });
+    const documentRepository = createDocumentRepository({
+      access: documentAccess(document.id, "public-document-a"),
+      document,
+    });
+    const serverDocument = { ...document, title: "Server update" };
+    vi.mocked(documentRepository.save)
+      .mockRejectedValueOnce(new ApiRequestError(
+        "鏂囨。宸茶鍏朵粬鎴愮粡鏇存柊",
+        "document_revision_conflict",
+        undefined,
+        409,
+        { revision: 2, snapshot: { document: serverDocument } },
+      ))
+      .mockResolvedValueOnce({
+        access: documentAccess(document.id, "public-document-a"),
+        document: { ...document, title: "Local update" },
+        revision: 2,
+      });
+    const { result } = renderHook(() => useWorkspaceSession(repository, documentRepository));
+    await waitFor(() => expect(result.current.snapshot?.summary.id).toBe("workspace-a"));
+
+    act(() => {
+      result.current.updateContent((current) => ({
+        ...current,
+        documents: current.documents.map((item) => item.id === document.id
+          ? { ...item, title: "Local update", updatedAt: 2000 }
+          : item),
+        updatedAt: 2000,
+      }));
+    });
+    await act(async () => {
+      await expect(result.current.flushSave()).rejects.toThrow("鏂囨。宸茶鍏朵粬鎴愮粡鏇存柊");
+    });
+
+    expect(result.current.saveStatus).toBe("failed");
+    expect(result.current.snapshot?.content.documents[0].title).toBe("Local update");
+
+    await act(async () => {
+      await result.current.flushSave();
+    });
+
+    const firstRequestId = vi.mocked(documentRepository.save).mock.calls[0][3];
+    expect(documentRepository.save).toHaveBeenNthCalledWith(
+      2,
+      "public-document-a",
+      expect.objectContaining({ title: "Local update" }),
+      1,
+      firstRequestId,
+    );
   });
 
   it("creates a remote document and records its server public id", async () => {
@@ -88,6 +151,7 @@ describe("useWorkspaceSession", () => {
     vi.mocked(documentRepository.create).mockImplementation(async (_workspaceId, createdDocument) => ({
       access: documentAccess(createdDocument.id, "public-document-new"),
       document: createdDocument,
+      revision: 1,
     }));
     const { result } = renderHook(() => useWorkspaceSession(repository, documentRepository));
     await waitFor(() => expect(result.current.snapshot?.summary.id).toBe("workspace-a"));
@@ -125,6 +189,7 @@ describe("useWorkspaceSession", () => {
     vi.mocked(documentRepository.create).mockImplementation(async (_workspaceId, copiedDocument) => ({
       access: documentAccess(copiedDocument.id, "public-document-copy"),
       document: copiedDocument,
+      revision: 1,
     }));
     const { result } = renderHook(() => useWorkspaceSession(repository, documentRepository));
     await waitFor(() => expect(result.current.snapshot?.summary.id).toBe("workspace-a"));
@@ -169,8 +234,8 @@ describe("useWorkspaceSession", () => {
     });
     vi.mocked(documentRepository.load).mockImplementation(async (publicId) => (
       publicId === "public-document-a"
-        ? { access: documentAccess(firstDocument.id, publicId), document: firstDocument }
-        : { access: documentAccess(secondDocument.id, publicId), document: secondDocument }
+        ? { access: documentAccess(firstDocument.id, publicId), document: firstDocument, revision: 1 }
+        : { access: documentAccess(secondDocument.id, publicId), document: secondDocument, revision: 1 }
     ));
     vi.mocked(documentRepository.delete).mockResolvedValue({
       activeDocumentPublicId: "public-document-a",
@@ -240,6 +305,7 @@ describe("useWorkspaceSession", () => {
               workspaceId: "workspace-a",
             },
             document: secondDocument,
+            revision: 1,
           }
         : {
             access: {
@@ -254,6 +320,7 @@ describe("useWorkspaceSession", () => {
               workspaceId: "workspace-a",
             },
             document: firstDocument,
+            revision: 1,
           },
     ));
     const { result } = renderHook(() => useWorkspaceSession(repository, documentRepository));
@@ -283,6 +350,8 @@ describe("useWorkspaceSession", () => {
     expect(documentRepository.save).toHaveBeenCalledWith(
       "public-document-b",
       expect.objectContaining({ id: secondDocument.id, updatedAt: 2000 }),
+      1,
+      expect.any(String),
     );
   });
 
@@ -329,6 +398,8 @@ describe("useWorkspaceSession", () => {
     expect(documentRepository.save).toHaveBeenCalledWith(
       "public-document-a",
       expect.objectContaining({ title: "Editor update" }),
+      1,
+      expect.any(String),
     );
   });
 
@@ -609,14 +680,15 @@ function createRepository({
 }
 
 function createDocumentRepository(
-  snapshot: Awaited<ReturnType<DocumentRepository["load"]>>,
+  snapshot: Omit<DocumentSnapshot, "revision"> & Partial<Pick<DocumentSnapshot, "revision">>,
 ): DocumentRepository {
+  const hydratedSnapshot = { ...snapshot, revision: snapshot.revision ?? 1 };
   return {
     create: vi.fn(),
     delete: vi.fn(),
-    load: vi.fn().mockResolvedValue(snapshot),
+    load: vi.fn().mockResolvedValue(hydratedSnapshot),
     loadPolicy: vi.fn(),
-    save: vi.fn().mockResolvedValue(snapshot),
+    save: vi.fn().mockResolvedValue(hydratedSnapshot),
     updatePolicy: vi.fn(),
   };
 }

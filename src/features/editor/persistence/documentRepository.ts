@@ -5,6 +5,7 @@ import { jsonRequest, requestJson } from "./apiClient";
 export interface DocumentSnapshot {
   access: DocumentAccess;
   document: EditorDocument;
+  revision: number;
 }
 
 export interface DocumentPolicySnapshot {
@@ -21,7 +22,12 @@ export interface DocumentRepository {
   delete(workspaceId: string, publicId: string): Promise<DocumentDeleteSnapshot>;
   load(publicId: string): Promise<DocumentSnapshot>;
   loadPolicy(publicId: string): Promise<DocumentPolicySnapshot>;
-  save(publicId: string, document: EditorDocument): Promise<DocumentSnapshot>;
+  save(
+    publicId: string,
+    document: EditorDocument,
+    expectedRevision: number,
+    requestId: string,
+  ): Promise<DocumentSnapshot>;
   updatePolicy(publicId: string, policy: DocumentPolicy): Promise<DocumentPolicySnapshot>;
 }
 
@@ -37,9 +43,9 @@ export function createDocumentRepository(): DocumentRepository {
     ),
     load: (publicId) => requestJson(documentUrl(publicId), jsonRequest("GET")),
     loadPolicy: (publicId) => requestJson(permissionUrl(publicId), jsonRequest("GET")),
-    save: (publicId, document) => requestJson(
+    save: (publicId, document, expectedRevision, requestId) => requestJson(
       documentUrl(publicId),
-      jsonRequest("PUT", { document }),
+      jsonRequest("PUT", { document, expectedRevision, requestId }),
     ),
     updatePolicy: (publicId, policy) => requestJson(
       permissionUrl(publicId),
