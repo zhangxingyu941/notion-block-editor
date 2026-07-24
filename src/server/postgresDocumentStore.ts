@@ -20,10 +20,12 @@ import {
   readStoredRichText,
 } from "./richTextBlockStorage";
 import { projectRichTextContent } from "../shared/richText";
+import { syncDocumentContents } from "./documentIncrementalSync";
 
 export interface DocumentSnapshot {
   access: DocumentAccess;
   document: EditorDocument;
+  revision: number;
 }
 
 export interface DocumentPolicySnapshot {
@@ -43,6 +45,13 @@ export class DocumentPolicyMemberError extends Error {
   constructor() {
     super("授权用户不是当前工作区成员");
     this.name = "DocumentPolicyMemberError";
+  }
+}
+
+export class DocumentRevisionConflictError extends Error {
+  constructor(readonly current: DocumentSnapshot) {
+    super("文档已被其他成员更新，请重新加载后再提交");
+    this.name = "DocumentRevisionConflictError";
   }
 }
 
@@ -258,8 +267,15 @@ export class PostgresDocumentStore {
 
   async loadDocument(userId: string, publicId: string): Promise<DocumentSnapshot> {
     const access = await this.authorization.requireUserAction(userId, publicId, "read");
-    const documentResult = await this.pool.query(
-      `SELECT id, title, template_id, pinned, updated_at
+    return this.readDocumentSnapshot(this.pool, access);
+  }
+
+  private async readDocumentSnapshot(
+    executor: Pick<Pool, "query">,
+    access: DocumentAccess,
+  ): Promise<DocumentSnapshot> {
+    const documentResult = await executor.query(
+      `SELECT id, title, template_id, pinned, revision, updated_at
        FROM editor_documents
        WHERE workspace_id = $1 AND id = $2`,
       [access.workspaceId, access.documentId],
@@ -270,7 +286,7 @@ export class PostgresDocumentStore {
     }
 
     const [blockResult, commentResult, relationshipResult] = await Promise.all([
-      this.pool.query(
+      executor.query(
         `SELECT id, type, heading_level, content, rich_text, data, checked, assignee, due_date,
                 status, parent_id, position, created_at, updated_at
          FROM editor_blocks
@@ -278,7 +294,7 @@ export class PostgresDocumentStore {
          ORDER BY position ASC`,
         [access.workspaceId, access.documentId],
       ),
-      this.pool.query(
+      executor.query(
         `SELECT comments.id, comments.block_id, comments.author, comments.body,
                 comments.time_label, comments.created_at, comments.resolved, comments.resolved_at
          FROM block_comments comments
@@ -288,7 +304,7 @@ export class PostgresDocumentStore {
          ORDER BY comments.created_at ASC`,
         [access.workspaceId, access.documentId],
       ),
-      this.pool.query(
+      executor.query(
         `SELECT relationships.parent_block_id, relationships.child_block_id
          FROM block_relationships relationships
          INNER JOIN editor_blocks blocks
@@ -360,13 +376,15 @@ export class PostgresDocumentStore {
       document.pinned = Boolean(row.pinned);
     }
 
-    return { access, document };
+    return { access, document, revision: Number(row.revision) };
   }
 
   async saveDocument(
     userId: string,
     publicId: string,
     document: EditorDocument,
+    expectedRevision?: number,
+    requestId = `legacy-${randomUUID()}`,
   ): Promise<DocumentSnapshot> {
     const access = await this.authorization.requireUserAction(userId, publicId, "write");
     if (document.id !== access.documentId) {
@@ -374,47 +392,95 @@ export class PostgresDocumentStore {
     }
 
     const client = await this.pool.connect();
+    let transactionFinished = false;
     try {
       await client.query("BEGIN");
-      const updated = await client.query(
+      const currentResult = await client.query(
+        `SELECT revision, updated_at
+         FROM editor_documents
+         WHERE workspace_id = $1 AND id = $2
+         FOR UPDATE`,
+        [access.workspaceId, access.documentId],
+      );
+      const current = currentResult.rows[0];
+      if (!current) {
+        throw new DocumentNotFoundError();
+      }
+
+      const duplicateResult = await client.query(
+        `SELECT response
+         FROM document_write_requests
+         WHERE workspace_id = $1 AND document_id = $2 AND request_id = $3`,
+        [access.workspaceId, access.documentId, requestId],
+      );
+      if (duplicateResult.rows[0]?.response) {
+        await client.query("ROLLBACK");
+        transactionFinished = true;
+        return parseStoredSnapshot(duplicateResult.rows[0].response);
+      }
+
+      const currentRevision = Number(current.revision);
+      const revision = expectedRevision ?? currentRevision;
+      if (revision !== currentRevision) {
+        const snapshot = await this.readDocumentSnapshot(client, access);
+        await client.query("ROLLBACK");
+        transactionFinished = true;
+        throw new DocumentRevisionConflictError(snapshot);
+      }
+
+      const updatedAt = Math.max(Date.now(), Number(current.updated_at) + 1, document.updatedAt);
+      const nextRevision = currentRevision + 1;
+      const persistedDocument = await syncDocumentContents(
+        client,
+        access.workspaceId,
+        { ...document, updatedAt },
+        updatedAt,
+      );
+
+      await client.query(
         `UPDATE editor_documents
-         SET title = $1, template_id = $2, pinned = $3, updated_at = $4
-         WHERE workspace_id = $5 AND id = $6`,
+         SET title = $1, template_id = $2, pinned = $3, revision = $4, updated_at = $5
+         WHERE workspace_id = $6 AND id = $7`,
         [
-          document.title,
-          document.templateId ?? null,
-          document.pinned ?? null,
-          document.updatedAt,
+          persistedDocument.title,
+          persistedDocument.templateId ?? null,
+          persistedDocument.pinned ?? null,
+          nextRevision,
+          updatedAt,
           access.workspaceId,
           access.documentId,
         ],
       );
-      if (updated.rowCount !== 1) {
-        throw new DocumentNotFoundError();
-      }
-
-      await client.query(
-        `DELETE FROM editor_blocks
-         WHERE workspace_id = $1 AND document_id = $2`,
-        [access.workspaceId, access.documentId],
-      );
-
-      await this.insertDocumentContents(client, access.workspaceId, document);
-
       await client.query(
         "UPDATE editor_workspaces SET updated_at = $1 WHERE id = $2",
-        [document.updatedAt, access.workspaceId],
+        [updatedAt, access.workspaceId],
       );
-      await this.insertDocumentVersion(client, access.workspaceId, userId, document);
+      await this.insertDocumentVersion(client, access.workspaceId, userId, persistedDocument);
+      const snapshot = await this.readDocumentSnapshot(client, access);
+      await client.query(
+        `INSERT INTO document_write_requests
+         (workspace_id, document_id, request_id, resulting_revision, response, created_at)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          access.workspaceId,
+          access.documentId,
+          requestId,
+          nextRevision,
+          JSON.stringify(snapshot),
+          updatedAt,
+        ],
+      );
       await client.query("COMMIT");
+      transactionFinished = true;
+      return snapshot;
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (!transactionFinished) {
+        await client.query("ROLLBACK");
+      }
       throw error;
     } finally {
       client.release();
     }
-
-    return this.loadDocument(userId, publicId);
   }
 
   async listDocumentVersions(
@@ -728,4 +794,12 @@ export class PostgresDocumentStore {
       ],
     );
   }
+}
+
+function parseStoredSnapshot(value: unknown): DocumentSnapshot {
+  const parsed = typeof value === "string" ? JSON.parse(value) : value;
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Stored document write response is invalid");
+  }
+  return parsed as DocumentSnapshot;
 }

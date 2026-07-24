@@ -8,7 +8,11 @@ import {
   DocumentNotFoundError,
   PostgresDocumentAuthorizationRecords,
 } from "./documentAuthorization";
-import { DocumentPolicyMemberError, PostgresDocumentStore } from "./postgresDocumentStore";
+import {
+  DocumentPolicyMemberError,
+  DocumentRevisionConflictError,
+  PostgresDocumentStore,
+} from "./postgresDocumentStore";
 
 describe("PostgresDocumentStore", () => {
   let pool: Pool;
@@ -45,6 +49,101 @@ describe("PostgresDocumentStore", () => {
         id: "document-1",
         title: "Private document",
       },
+      revision: 1,
+    });
+  });
+
+  it("updates only changed blocks and replays an idempotent save", async () => {
+    await pool.query(
+      `INSERT INTO editor_blocks
+         (workspace_id, id, document_id, type, heading_level, content, data, checked, assignee, due_date,
+          status, parent_id, position, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9, $10, NULL, $11, $12, $12)`,
+      ["workspace-1", "block-2", "document-1", "paragraph", 1, "Untouched", false, "", "", "unset", 1, 1000],
+    );
+    const initial = await store.loadDocument("owner-1", "public-document-1");
+    const nextDocument = {
+      ...initial.document,
+      blocks: initial.document.blocks.map((block) => block.id === "block-1"
+        ? {
+            ...block,
+            content: "Changed",
+            richText: createRichTextFromPlainText("Changed"),
+            updatedAt: 2000,
+          }
+        : block),
+      updatedAt: 2000,
+    };
+
+    const saved = await store.saveDocument(
+      "owner-1",
+      "public-document-1",
+      nextDocument,
+      initial.revision,
+      "save-request-1",
+    );
+
+    expect(saved.revision).toBe(2);
+    await expect(pool.query(
+      `SELECT id, created_at, content
+       FROM editor_blocks
+       WHERE workspace_id = $1
+       ORDER BY id`,
+      ["workspace-1"],
+    )).resolves.toMatchObject({
+      rows: [
+        { content: "Changed", created_at: 1000, id: "block-1" },
+        { content: "Untouched", created_at: 1000, id: "block-2" },
+      ],
+    });
+
+    await expect(store.saveDocument(
+      "owner-1",
+      "public-document-1",
+      nextDocument,
+      initial.revision,
+      "save-request-1",
+    )).resolves.toEqual(saved);
+    await expect(pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM document_versions
+       WHERE workspace_id = $1 AND document_id = $2`,
+      ["workspace-1", "document-1"],
+    )).resolves.toMatchObject({ rows: [{ count: 1 }] });
+  });
+
+  it("rejects a stale revision without overwriting the committed document", async () => {
+    const first = await store.loadDocument("owner-1", "public-document-1");
+    const second = await store.loadDocument("owner-1", "public-document-1");
+    const committed = {
+      ...first.document,
+      blocks: [{
+        ...first.document.blocks[0],
+        content: "Committed by first writer",
+        richText: createRichTextFromPlainText("Committed by first writer"),
+        updatedAt: 2000,
+      }],
+      updatedAt: 2000,
+    };
+    const stale = {
+      ...second.document,
+      blocks: [{
+        ...second.document.blocks[0],
+        content: "Stale writer must not win",
+        richText: createRichTextFromPlainText("Stale writer must not win"),
+        updatedAt: 2000,
+      }],
+      updatedAt: 2000,
+    };
+
+    await store.saveDocument("owner-1", "public-document-1", committed, first.revision, "save-request-2");
+
+    await expect(
+      store.saveDocument("owner-1", "public-document-1", stale, second.revision, "save-request-3"),
+    ).rejects.toBeInstanceOf(DocumentRevisionConflictError);
+    await expect(store.loadDocument("owner-1", "public-document-1")).resolves.toMatchObject({
+      document: { blocks: [expect.objectContaining({ content: "Committed by first writer" })] },
+      revision: 2,
     });
   });
 
