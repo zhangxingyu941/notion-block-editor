@@ -678,7 +678,7 @@ git commit -m "feat: add PostgreSQL background job queue"
 - Create: src/server/backgroundJobWorker.ts
 - Create: src/server/backgroundJobWorker.test.ts
 
-- [ ] **Step 1: 写单轮分发和失败分类测试**
+- [x] **Step 1: 写单轮分发和失败分类测试**
 
 ~~~ts
 it("dispatches one claimed job and completes it", async () => {
@@ -862,7 +862,7 @@ function createWorker(
 }
 ~~~
 
-- [ ] **Step 2: 运行测试确认 RED**
+- [x] **Step 2: 运行测试确认 RED**
 
 Run:
 
@@ -872,7 +872,7 @@ pnpm test --run src/server/backgroundJobWorker.test.ts
 
 Expected: FAIL，worker 模块不存在。
 
-- [ ] **Step 3: 实现 worker 契约**
+- [x] **Step 3: 实现 worker 契约**
 
 ~~~ts
 export interface BackgroundJobHandler {
@@ -924,7 +924,7 @@ runOnce 返回是否领取到任务。start 创建 concurrency 个循环；空�
 
 start 启动时执行一次 cleanup，之后用 now 和 cleanupEveryMs 保证最多每小时执行一次；多个并发循环通过进程内 maintenance promise 共用同一次清理。
 
-- [ ] **Step 4: 运行测试确认 GREEN**
+- [x] **Step 4: 运行测试确认 GREEN**
 
 Run:
 
@@ -935,7 +935,7 @@ pnpm exec tsc --noEmit
 
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ~~~powershell
 git add src/server/backgroundJobWorker.ts src/server/backgroundJobWorker.test.ts
