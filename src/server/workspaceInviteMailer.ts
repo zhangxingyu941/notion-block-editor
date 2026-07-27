@@ -19,9 +19,17 @@ interface WorkspaceInviteMailCapture {
 export interface WorkspaceInviteMailInput {
   email: string;
   inviterDisplayName: string;
+  messageId: string;
   role: WorkspaceInviteRole;
   url: string;
   workspaceName: string;
+}
+
+export class WorkspaceInviteMailConfigurationError extends Error {
+  constructor() {
+    super("Workspace invitation SMTP is not configured");
+    this.name = "WorkspaceInviteMailConfigurationError";
+  }
 }
 
 interface WorkspaceInviteMailerOptions {
@@ -46,6 +54,7 @@ export class WorkspaceInviteMailer {
       await this.options.transport.sendMail({
         from: this.options.from,
         html: createInvitationHtml(input),
+        messageId: input.messageId,
         subject,
         text: createInvitationText(input),
         to: input.email,
@@ -54,7 +63,7 @@ export class WorkspaceInviteMailer {
     }
 
     if (this.options.production) {
-      throw new Error("SMTP 未配置");
+      throw new WorkspaceInviteMailConfigurationError();
     }
 
     this.options.logger.info("开发环境未配置 SMTP，工作区邀请邮件未发送");
@@ -69,9 +78,12 @@ export function createWorkspaceInviteMailerFromEnvironment() {
   const transport = host
     ? nodemailer.createTransport({
         auth: user && password ? { pass: password, user } : undefined,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
         host,
         port: parseSmtpPort(process.env.SMTP_PORT),
         secure: process.env.SMTP_SECURE === "true",
+        socketTimeout: 20_000,
       }) as WorkspaceInviteMailTransport
     : undefined;
   const captureFile = process.env.AUTH_MAIL_CAPTURE_FILE?.trim();
@@ -101,6 +113,7 @@ class JsonlWorkspaceInviteMailCapture implements WorkspaceInviteMailCapture {
       this.filePath,
       `${JSON.stringify({
         createdAt: Date.now(),
+        messageId: input.messageId,
         purpose: "workspace-invite",
         subject: input.subject,
         to: input.email,

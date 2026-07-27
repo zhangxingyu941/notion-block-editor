@@ -125,6 +125,7 @@ export function createWorkspaceInviteRouteHandlers({
       await mailer.send({
         email: pendingDelivery.invite.email,
         inviterDisplayName: pendingDelivery.invite.invitedBy.displayName,
+        messageId: `<invite-${pendingDelivery.invite.id}@${new URL(appUrl).hostname}>`,
         role: pendingDelivery.invite.role,
         url: invitationUrl(appUrl, pendingDelivery.rawToken),
         workspaceName: pendingDelivery.workspaceName,

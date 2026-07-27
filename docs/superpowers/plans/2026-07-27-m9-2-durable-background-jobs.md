@@ -1115,7 +1115,7 @@ git commit -m "feat: enqueue invitation delivery transactionally"
 - Modify: src/server/workspaceInviteMailer.ts
 - Modify: src/server/workspaceInviteMailer.test.ts
 
-- [ ] **Step 1: 写当前邀请发送一次测试**
+- [x] **Step 1: 写当前邀请发送一次测试**
 
 ~~~ts
 it("sends the current invitation once and marks it sent", async () => {
@@ -1137,7 +1137,7 @@ it("sends the current invitation once and marks it sent", async () => {
 });
 ~~~
 
-- [ ] **Step 2: 写取消和最终失败测试**
+- [x] **Step 2: 写取消和最终失败测试**
 
 ~~~ts
 it.each(["revoked", "expired", "accepted", "declined"])(
@@ -1204,7 +1204,7 @@ it("rejects tampered ciphertext permanently without leaking the token", async ()
 });
 ~~~
 
-- [ ] **Step 3: 运行测试确认 RED**
+- [x] **Step 3: 运行测试确认 RED**
 
 Run:
 
@@ -1214,7 +1214,7 @@ pnpm test --run src/server/workspaceInviteDeliveryJobHandler.test.ts src/server/
 
 Expected: FAIL，handler 不存在，mailer 不接受 messageId。
 
-- [ ] **Step 4: 扩展 mailer**
+- [x] **Step 4: 扩展 mailer**
 
 WorkspaceInviteMailInput 增加 messageId: string。transport.sendMail 必须传 messageId。
 
@@ -1241,7 +1241,7 @@ socketTimeout: 20_000,
 
 邮件捕获文件可记录 messageId，但不得新增 token 独立字段；URL 保持既有 E2E 格式。
 
-- [ ] **Step 5: 实现 handler**
+- [x] **Step 5: 实现 handler**
 
 ~~~ts
 export class WorkspaceInviteDeliveryJobHandler
@@ -1277,7 +1277,7 @@ export class WorkspaceInviteDeliveryJobHandler
 
 finalizeFailure 只依赖非敏感 workspaceId、inviteId、expectedTokenHash，在传入的 PoolClient 上执行受限 UPDATE。
 
-- [ ] **Step 6: 运行测试确认 GREEN**
+- [x] **Step 6: 运行测试确认 GREEN**
 
 Run:
 
@@ -1288,7 +1288,7 @@ pnpm exec tsc --noEmit
 
 Expected: PASS。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ~~~powershell
 git add src/server/workspaceInviteDeliveryJobHandler.ts src/server/workspaceInviteDeliveryJobHandler.test.ts src/server/workspaceInviteMailer.ts src/server/workspaceInviteMailer.test.ts

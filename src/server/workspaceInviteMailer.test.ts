@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   WorkspaceInviteMailer,
+  WorkspaceInviteMailConfigurationError,
   createWorkspaceInviteMailerFromEnvironment,
 } from "./workspaceInviteMailer";
 
 const invitation = {
   email: "member@example.com",
   inviterDisplayName: "林夏",
+  messageId: "<background-job-1@nexus.example>",
   role: "editor" as const,
   url: "https://nexus.example/invitations/accept#token=raw-token",
   workspaceName: "产品研发中心",
@@ -88,6 +90,7 @@ describe("WorkspaceInviteMailer", () => {
       production: true,
     });
 
-    await expect(mailer.send(invitation)).rejects.toThrow("SMTP 未配置");
+    await expect(mailer.send(invitation))
+      .rejects.toBeInstanceOf(WorkspaceInviteMailConfigurationError);
   });
 });
