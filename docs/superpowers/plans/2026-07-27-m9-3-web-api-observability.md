@@ -54,7 +54,7 @@ it("generates a request id and records only a static route", async () => {
   const wrapper = createHttpObservability({
     logger,
     metrics,
-    now: () => 1042,
+    now: vi.fn().mockReturnValueOnce(1000).mockReturnValueOnce(1042),
     requestIdFactory: () => "b5dd7ee5-3d07-45b7-91b1-4338f95f317a",
   });
   const response = await wrapper.wrap("/api/workspaces/[workspaceId]", async () =>
