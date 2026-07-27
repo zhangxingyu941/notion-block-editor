@@ -24,7 +24,11 @@ interface BlockListProps {
   onChangeBlockData: (blockId: string, data: BlockData | null) => void;
   onChangeContent: (blockId: string, content: string) => void;
   onChangeRichText: (blockId: string, update: RichTextUpdate) => void;
-  onChangeType: (blockId: string, type: BlockType, options?: ChangeBlockTypeOptions) => void;
+  onChangeType: (
+    blockId: string,
+    type: BlockType,
+    options?: ChangeBlockTypeOptions,
+  ) => void;
   onDelete: (blockId: string) => void;
   onFocusedBlock: () => void;
   onIndent: (blockId: string) => void;
@@ -33,7 +37,11 @@ interface BlockListProps {
   onResolveBlockComment: (blockId: string, commentId: string) => void;
   onSelectBlock?: (blockId: string, mode: BlockSelectionMode) => void;
   onToggleTodo: (blockId: string) => void;
-  onReorder?: (rootBlockIds: string[], targetBlockId: string, position: "before" | "after") => boolean | void;
+  onReorder?: (
+    rootBlockIds: string[],
+    targetBlockId: string,
+    position: "before" | "after",
+  ) => boolean | void;
   scrollElementRef: RefObject<HTMLElement | null>;
   sessionUser: EditorSessionUser | null;
   showBlockActions: boolean;
@@ -94,7 +102,10 @@ export function BlockList({
   const listRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const shouldVirtualize = blocks.length >= VIRTUALIZATION_THRESHOLD;
-  const selectedBlockIdSet = useMemo(() => new Set(selectedBlockIds), [selectedBlockIds]);
+  const selectedBlockIdSet = useMemo(
+    () => new Set(selectedBlockIds),
+    [selectedBlockIds],
+  );
   const blockMeta = useMemo(() => {
     const blocksById = new Map(blocks.map((block) => [block.id, block]));
     const siblingCounts = new Map<string | null, number>();
@@ -106,27 +117,33 @@ export function BlockList({
       siblingCounts.set(block.parentId, siblingIndex + 1);
     }
 
-    return new Map(blocks.map((block) => {
-      const visited = new Set<string>();
-      let depth = 0;
-      let parentId = block.parentId;
-      while (parentId && !visited.has(parentId)) {
-        visited.add(parentId);
-        const parent = blocksById.get(parentId);
-        if (!parent) {
-          break;
+    return new Map(
+      blocks.map((block) => {
+        const visited = new Set<string>();
+        let depth = 0;
+        let parentId = block.parentId;
+        while (parentId && !visited.has(parentId)) {
+          visited.add(parentId);
+          const parent = blocksById.get(parentId);
+          if (!parent) {
+            break;
+          }
+          depth += 1;
+          parentId = parent.parentId;
         }
-        depth += 1;
-        parentId = parent.parentId;
-      }
 
-      const siblingIndex = siblingIndexes.get(block.id) ?? 0;
-      return [block.id, {
-        depth,
-        isFirst: siblingIndex === 0,
-        isLast: siblingIndex === (siblingCounts.get(block.parentId) ?? 1) - 1,
-      }];
-    }));
+        const siblingIndex = siblingIndexes.get(block.id) ?? 0;
+        return [
+          block.id,
+          {
+            depth,
+            isFirst: siblingIndex === 0,
+            isLast:
+              siblingIndex === (siblingCounts.get(block.parentId) ?? 1) - 1,
+          },
+        ];
+      }),
+    );
   }, [blocks]);
   const virtualizer = useVirtualizer({
     count: shouldVirtualize ? blocks.length : 0,
@@ -156,76 +173,95 @@ export function BlockList({
         .slice(0, focusIndex)
         .reduce((total, block) => total + estimateBlockSize(block), 0);
       const targetSize = estimateBlockSize(blocks[focusIndex]);
-      const centeredOffset = offsetBefore + scrollMargin - (scrollElement.clientHeight - targetSize) / 2;
-      scrollElement.scrollTo({ behavior: "auto", top: Math.max(centeredOffset, 0) });
+      const centeredOffset =
+        offsetBefore +
+        scrollMargin -
+        (scrollElement.clientHeight - targetSize) / 2;
+      scrollElement.scrollTo({
+        behavior: "auto",
+        top: Math.max(centeredOffset, 0),
+      });
     }
   }, [blocks, focusBlockId, scrollElementRef, scrollMargin, shouldVirtualize]);
 
   const renderBlock = (block: Block, index: number) => {
-    const meta = blockMeta.get(block.id) ?? { depth: 0, isFirst: true, isLast: true };
+    const meta = blockMeta.get(block.id) ?? {
+      depth: 0,
+      isFirst: true,
+      isLast: true,
+    };
     const previousBlock = blocks[index - 1];
 
-    return <BlockRow
-      block={block}
-      canIndent={Boolean(previousBlock) && block.parentId !== previousBlock.id}
-      canOutdent={block.parentId !== null}
-      collaborationDocument={collaborationDocument}
-      documentId={documentId}
-      depth={meta.depth}
-      focusRequest={focusBlockId === block.id}
-      isFirst={meta.isFirst}
-      isLast={meta.isLast}
-      isReadOnly={isReadOnly}
-      isDraggable={Boolean(onReorder) && !isReadOnly}
-      isSelected={selectedBlockIdSet.has(block.id)}
-      isSelectionActive={selectedBlockIds.length > 0}
-      key={block.id}
-      onAddAfter={onAddAfter}
-      onAddBlockComment={onAddBlockComment}
-      onChangeBlockAssignee={onChangeBlockAssignee}
-      onChangeBlockDueDate={onChangeBlockDueDate}
-      onChangeBlockStatus={onChangeBlockStatus}
-      onChangeBlockData={onChangeBlockData}
-      onChangeContent={onChangeContent}
-      onChangeRichText={onChangeRichText}
-      onChangeType={onChangeType}
-      onDelete={onDelete}
-      onFocused={onFocusedBlock}
-      onIndent={onIndent}
-      onMove={onMove}
-      onOutdent={onOutdent}
-      onResolveBlockComment={onResolveBlockComment}
-      onSelectBlock={onSelectBlock}
-      onToggleTodo={onToggleTodo}
-      sessionUser={sessionUser}
-      showBlockActions={showBlockActions}
-      workspaceId={workspaceId}
-    />;
+    return (
+      <BlockRow
+        block={block}
+        canIndent={
+          Boolean(previousBlock) && block.parentId !== previousBlock.id
+        }
+        canOutdent={block.parentId !== null}
+        collaborationDocument={collaborationDocument}
+        documentId={documentId}
+        depth={meta.depth}
+        focusRequest={focusBlockId === block.id}
+        isFirst={meta.isFirst}
+        isLast={meta.isLast}
+        isReadOnly={isReadOnly}
+        isDraggable={Boolean(onReorder) && !isReadOnly}
+        isSelected={selectedBlockIdSet.has(block.id)}
+        isSelectionActive={selectedBlockIds.length > 0}
+        key={block.id}
+        onAddAfter={onAddAfter}
+        onAddBlockComment={onAddBlockComment}
+        onChangeBlockAssignee={onChangeBlockAssignee}
+        onChangeBlockDueDate={onChangeBlockDueDate}
+        onChangeBlockStatus={onChangeBlockStatus}
+        onChangeBlockData={onChangeBlockData}
+        onChangeContent={onChangeContent}
+        onChangeRichText={onChangeRichText}
+        onChangeType={onChangeType}
+        onDelete={onDelete}
+        onFocused={onFocusedBlock}
+        onIndent={onIndent}
+        onMove={onMove}
+        onOutdent={onOutdent}
+        onResolveBlockComment={onResolveBlockComment}
+        onSelectBlock={onSelectBlock}
+        onToggleTodo={onToggleTodo}
+        sessionUser={sessionUser}
+        showBlockActions={showBlockActions}
+        workspaceId={workspaceId}
+      />
+    );
   };
 
   const content = shouldVirtualize ? (
-      <div
-        className={`block-list virtual-block-list${isReadOnly ? " block-list-readonly" : ""}`}
-        ref={listRef}
-        style={{ height: virtualizer.getTotalSize() }}
-      >
-        {virtualizer.getVirtualItems().map((virtualRow) => (
-          <div
-            className="virtual-block-row"
-            data-index={virtualRow.index}
-            key={virtualRow.key}
-            ref={virtualizer.measureElement}
-            style={{ transform: `translateY(${virtualRow.start - scrollMargin}px)` }}
-          >
-            {renderBlock(blocks[virtualRow.index], virtualRow.index)}
-          </div>
-        ))}
-      </div>
-    ) : (
-      <div className={`block-list${isReadOnly ? " block-list-readonly" : ""}`} ref={listRef}>
-        {blocks.map(renderBlock)}
-      </div>
-    );
+    <div
+      className={`block-list virtual-block-list${isReadOnly ? " block-list-readonly" : ""}`}
+      ref={listRef}
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualizer.getVirtualItems().map((virtualRow) => (
+        <div
+          className="virtual-block-row"
+          data-index={virtualRow.index}
+          key={virtualRow.key}
+          ref={virtualizer.measureElement}
+          style={{
+            transform: `translateY(${virtualRow.start - scrollMargin}px)`,
+          }}
+        >
+          {renderBlock(blocks[virtualRow.index], virtualRow.index)}
+        </div>
+      ))}
+    </div>
+  ) : (
+    <div
+      className={`block-list${isReadOnly ? " block-list-readonly" : ""}`}
+      ref={listRef}
+    >
+      {blocks.map(renderBlock)}
+    </div>
+  );
 
   if (!onReorder || isReadOnly) {
     return content;
