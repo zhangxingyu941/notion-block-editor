@@ -21,6 +21,9 @@ import { WorkspacePurgeService } from "./workspacePurgeService";
 import { DocumentShareTokenService } from "./documentShareTokens";
 import { PostgresDocumentShareStore } from "./postgresDocumentShareStore";
 import { BlockClipboardPasteService } from "./blockClipboardPasteService";
+import { BackgroundJobPayloadCipher } from "./backgroundJobPayloadCipher";
+import { PostgresBackgroundJobQueue } from "./backgroundJobQueue";
+import { WorkspaceInviteDeliveryJobProducer } from "./workspaceInviteDeliveryJobs";
 
 let workspaceInviteLimiter: WorkspaceInviteRateLimiter | null = null;
 
@@ -43,6 +46,12 @@ export function createPostgresServices(pool: Pool = getDatabasePool()) {
       ? ""
       : "development-only-workspace-invite-secret");
   const workspaceInviteTokenService = new WorkspaceInviteTokenService(workspaceInviteSecret);
+  const backgroundJobQueue = new PostgresBackgroundJobQueue(pool);
+  const backgroundJobPayloadCipher = new BackgroundJobPayloadCipher(workspaceInviteSecret);
+  const workspaceInviteDeliveryJobs = new WorkspaceInviteDeliveryJobProducer({
+    cipher: backgroundJobPayloadCipher,
+    queue: backgroundJobQueue,
+  });
   const documentShareTokenService = new DocumentShareTokenService(workspaceInviteSecret);
   const documentShareStore = new PostgresDocumentShareStore(pool, {
     attachmentStore,
@@ -51,6 +60,7 @@ export function createPostgresServices(pool: Pool = getDatabasePool()) {
     tokenService: documentShareTokenService,
   });
   const workspaceInviteStore = new PostgresWorkspaceInviteStore(pool, {
+    deliveryJobs: workspaceInviteDeliveryJobs,
     tokenService: workspaceInviteTokenService,
   });
   const workspaceMemberStore = new PostgresWorkspaceMemberStore(pool);
@@ -73,6 +83,8 @@ export function createPostgresServices(pool: Pool = getDatabasePool()) {
   return {
     authStore,
     attachmentStore,
+    backgroundJobPayloadCipher,
+    backgroundJobQueue,
     blockClipboardPasteService,
     documentAuthorization,
     documentShareStore,
@@ -80,6 +92,7 @@ export function createPostgresServices(pool: Pool = getDatabasePool()) {
     documentStore,
     objectStorage,
     workspaceInviteLimiter,
+    workspaceInviteDeliveryJobs,
     workspaceInviteMailer,
     workspaceInviteStore,
     workspaceInviteTokenService,

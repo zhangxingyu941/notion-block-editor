@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPgMemPool } from "../test/pgMemDatabase";
 import { migrateDatabase } from "./database/migrations";
 import { PostgresWorkspaceLifecycleStore } from "./postgresWorkspaceLifecycleStore";
@@ -22,6 +22,7 @@ describe("PostgresWorkspaceInviteStore", () => {
     await seedWorkspace(pool, "workspace-1", "Product", "owner-1");
     store = new PostgresWorkspaceInviteStore(pool, {
       auditEventIdFactory: () => `audit-${++auditEventSequence}`,
+      deliveryJobs: { enqueue: async () => ({}) as never },
       idFactory: () => "invite-1",
       now: () => now,
       tokenService: new WorkspaceInviteTokenService(
@@ -77,6 +78,26 @@ describe("PostgresWorkspaceInviteStore", () => {
       { event_type: "workspace_invite_created", metadata: { role: "editor" } },
       { event_type: "workspace_invite_expired", metadata: { status: "expired" } },
     ]);
+  });
+
+  it("propagates a transactional enqueue failure", async () => {
+    const failingStore = new PostgresWorkspaceInviteStore(pool, {
+      auditEventIdFactory: () => `audit-${++auditEventSequence}`,
+      deliveryJobs: { enqueue: vi.fn().mockRejectedValue(new Error("queue unavailable")) },
+      idFactory: () => "invite-1",
+      now: () => now,
+      tokenService: new WorkspaceInviteTokenService(
+        "test-workspace-invite-secret-at-least-32-bytes",
+        () => now,
+      ),
+    });
+
+    await expect(failingStore.createInvite({
+      actorUserId: "owner-1",
+      email: "recipient@example.com",
+      role: "viewer",
+      workspaceId: "workspace-1",
+    })).rejects.toThrow("queue unavailable");
   });
 
   it("requires an owner, a valid invite role, and a non-member recipient", async () => {

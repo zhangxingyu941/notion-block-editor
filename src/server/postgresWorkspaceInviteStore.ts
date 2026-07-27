@@ -8,12 +8,14 @@ import type {
 import { WorkspaceAuditStore } from "./workspaceAuditStore";
 import { WorkspaceDomainError } from "./workspaceErrors";
 import { WorkspaceInviteTokenService } from "./workspaceInviteTokens";
+import type { WorkspaceInviteDeliveryJobProducer } from "./workspaceInviteDeliveryJobs";
 
 const INVITE_DURATION_MS = 24 * 60 * 60_000;
 const TERMINAL_HISTORY_DURATION_MS = 30 * 24 * 60 * 60_000;
 
 interface PostgresWorkspaceInviteStoreOptions {
   auditEventIdFactory?: () => string;
+  deliveryJobs: Pick<WorkspaceInviteDeliveryJobProducer, "enqueue">;
   idFactory?: () => string;
   now?: () => number;
   tokenService: WorkspaceInviteTokenService;
@@ -38,6 +40,7 @@ interface RecipientInviteInput {
 
 export class PostgresWorkspaceInviteStore {
   private readonly auditStore: WorkspaceAuditStore;
+  private readonly deliveryJobs: Pick<WorkspaceInviteDeliveryJobProducer, "enqueue">;
   private readonly idFactory: () => string;
   private readonly now: () => number;
   private readonly tokenService: WorkspaceInviteTokenService;
@@ -46,6 +49,7 @@ export class PostgresWorkspaceInviteStore {
     private readonly pool: Pool,
     options: PostgresWorkspaceInviteStoreOptions,
   ) {
+    this.deliveryJobs = options.deliveryJobs;
     this.idFactory = options.idFactory ?? (() => `invite-${randomUUID()}`);
     this.now = options.now ?? Date.now;
     this.tokenService = options.tokenService;
@@ -128,6 +132,12 @@ export class PostgresWorkspaceInviteStore {
         workspaceId: workspace.id,
         workspaceName: workspace.name,
       });
+      await this.deliveryJobs.enqueue(client, {
+        inviteId,
+        rawToken,
+        tokenHash,
+        workspaceId: workspace.id,
+      });
       await client.query("COMMIT");
 
       return {
@@ -202,6 +212,12 @@ export class PostgresWorkspaceInviteStore {
           targetType: "workspace_invite",
           workspaceId: workspace.id,
           workspaceName: workspace.name,
+        });
+        await this.deliveryJobs.enqueue(client, {
+          inviteId: id,
+          rawToken,
+          tokenHash,
+          workspaceId: workspace.id,
         });
 
         return {

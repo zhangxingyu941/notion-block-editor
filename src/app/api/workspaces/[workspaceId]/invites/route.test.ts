@@ -26,6 +26,7 @@ describe("workspace owner invite routes", () => {
     const workspaceStore = new PostgresWorkspaceStore(pool, { now: () => now });
     authStore = new PostgresAuthStore(pool, workspaceStore, { now: () => now });
     inviteStore = new PostgresWorkspaceInviteStore(pool, {
+      deliveryJobs: { enqueue: async () => ({}) as never },
       idFactory: () => "invite-1",
       now: () => now,
       tokenService: new WorkspaceInviteTokenService(

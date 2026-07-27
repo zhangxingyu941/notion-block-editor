@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPostgresIntegrationContext } from "../test/postgresIntegration";
 import { PostgresWorkspaceInviteStore } from "./postgresWorkspaceInviteStore";
 import { WorkspaceInviteTokenService } from "./workspaceInviteTokens";
@@ -19,6 +19,7 @@ describeWithPostgres("PostgresWorkspaceInviteStore invitation acceptance", () =>
     await seedUser(pool, "member-1", "member@example.com", "Member");
     await seedWorkspace(pool, "workspace-1", "Product", "owner-1");
     store = new PostgresWorkspaceInviteStore(pool, {
+      deliveryJobs: { enqueue: async () => ({}) as never },
       tokenService: new WorkspaceInviteTokenService(
         "test-workspace-invite-secret-at-least-32-bytes",
       ),
@@ -61,6 +62,28 @@ describeWithPostgres("PostgresWorkspaceInviteStore invitation acceptance", () =>
        WHERE workspace_id = $1 AND user_id = $2`,
       ["workspace-1", "member-1"],
     )).resolves.toMatchObject({ rows: [{ count: 1 }] });
+  });
+
+  it("rolls back the invite and audit when transactional enqueue fails", async () => {
+    const failingStore = new PostgresWorkspaceInviteStore(pool, {
+      deliveryJobs: { enqueue: vi.fn().mockRejectedValue(new Error("queue unavailable")) },
+      tokenService: new WorkspaceInviteTokenService(
+        "test-workspace-invite-secret-at-least-32-bytes",
+      ),
+    });
+
+    await expect(failingStore.createInvite({
+      actorUserId: "owner-1",
+      email: "recipient@example.com",
+      role: "viewer",
+      workspaceId: "workspace-1",
+    })).rejects.toThrow("queue unavailable");
+    await expect(pool.query(
+      "SELECT COUNT(*)::int AS count FROM workspace_invites",
+    )).resolves.toMatchObject({ rows: [{ count: 0 }] });
+    await expect(pool.query(
+      "SELECT COUNT(*)::int AS count FROM workspace_audit_events",
+    )).resolves.toMatchObject({ rows: [{ count: 0 }] });
   });
 });
 

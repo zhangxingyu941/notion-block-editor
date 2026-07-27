@@ -30,6 +30,7 @@ describe("workspace invite recipient routes", () => {
     authStore = new PostgresAuthStore(pool, workspaceStore, { now: () => now });
     tokenService = new WorkspaceInviteTokenService(INVITE_SECRET, () => now);
     inviteStore = new PostgresWorkspaceInviteStore(pool, {
+      deliveryJobs: { enqueue: async () => ({}) as never },
       idFactory: () => "invite-1",
       now: () => now,
       tokenService,
