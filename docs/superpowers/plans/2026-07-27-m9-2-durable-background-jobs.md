@@ -1416,7 +1416,7 @@ git commit -m "feat: expose queued invitation delivery"
 - Modify: src/features/editor/components/sidebar/workspace-manager/WorkspaceInvitesTab.tsx
 - Modify: src/features/editor/components/sidebar/workspace-manager/WorkspaceInvitesTab.test.tsx
 
-- [ ] **Step 1: 写五秒轮询失败测试**
+- [x] **Step 1: 写五秒轮询失败测试**
 
 ~~~ts
 it("polls silently while delivery is pending and stops after it settles", async () => {
@@ -1496,7 +1496,7 @@ async function submitInviteForm(
 }
 ~~~
 
-- [ ] **Step 2: 运行测试确认 RED**
+- [x] **Step 2: 运行测试确认 RED**
 
 Run:
 
@@ -1506,7 +1506,7 @@ pnpm test --run src/features/editor/components/sidebar/workspace-manager/Workspa
 
 Expected: FAIL，没有投递标签和轮询。
 
-- [ ] **Step 3: 实现静默刷新**
+- [x] **Step 3: 实现静默刷新**
 
 把 loadInvites 拆为：
 
@@ -1530,7 +1530,7 @@ const loadInvites = useCallback(async (silent = false) => {
 
 reportMutation 使用 deliveryQueued，不读取 deliveryWarning，并显示“邀请已加入发送队列”或“邀请已重新加入发送队列”。
 
-- [ ] **Step 4: 运行测试确认 GREEN**
+- [x] **Step 4: 运行测试确认 GREEN**
 
 Run:
 
@@ -1541,7 +1541,7 @@ pnpm exec tsc --noEmit
 
 Expected: PASS；没有未清理 timer 警告。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ~~~powershell
 git add src/features/editor/components/sidebar/workspace-manager/WorkspaceInvitesTab.tsx src/features/editor/components/sidebar/workspace-manager/WorkspaceInvitesTab.test.tsx

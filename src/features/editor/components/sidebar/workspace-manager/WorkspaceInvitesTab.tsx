@@ -33,6 +33,12 @@ const STATUS_LABELS: Record<WorkspaceInviteStatus, string> = {
   revoked: "已撤销",
 };
 
+const DELIVERY_STATUS_LABELS: Record<WorkspaceInviteSummary["deliveryStatus"], string> = {
+  failed: "\u53d1\u9001\u5931\u8d25",
+  pending: "\u5f85\u53d1\u9001",
+  sent: "\u5df2\u53d1\u9001",
+};
+
 interface WorkspaceInvitesTabProps {
   workspaceId: string;
 }
@@ -48,15 +54,15 @@ export function WorkspaceInvitesTab({ workspaceId }: WorkspaceInvitesTabProps) {
   const [error, setError] = useState("");
   const [, setClock] = useState(() => Date.now());
 
-  const loadInvites = useCallback(async () => {
-    setIsLoading(true);
-    setError("");
+  const loadInvites = useCallback(async (silent = false) => {
+    if (!silent) setIsLoading(true);
+    if (!silent) setError("");
     try {
       setInvites(await workspaceInviteRepository.listSent(workspaceId));
     } catch (caught) {
-      setError(errorMessage(caught, "邀请记录加载失败"));
+      if (!silent) setError(errorMessage(caught, "邀请记录加载失败"));
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, [workspaceId]);
 
@@ -77,6 +83,16 @@ export function WorkspaceInvitesTab({ workspaceId }: WorkspaceInvitesTabProps) {
     () => invites.filter((invite) => invite.status !== "pending"),
     [invites],
   );
+  const hasPendingDelivery = useMemo(
+    () => invites.some((invite) => invite.deliveryStatus === "pending"),
+    [invites],
+  );
+
+  useEffect(() => {
+    if (!hasPendingDelivery) return;
+    const timer = window.setInterval(() => void loadInvites(true), 5_000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingDelivery, loadInvites]);
 
   const replaceInvite = (nextInvite: WorkspaceInviteSummary) => {
     setInvites((current) => {
@@ -102,7 +118,7 @@ export function WorkspaceInvitesTab({ workspaceId }: WorkspaceInvitesTabProps) {
         nextEmail.trim(),
         nextRole,
       );
-      reportMutation(response, "邀请已发送");
+      reportMutation(response, "\u9080\u8bf7\u5df2\u52a0\u5165\u53d1\u9001\u961f\u5217");
       setEmail("");
       setRole("");
     } catch (caught) {
@@ -125,7 +141,7 @@ export function WorkspaceInvitesTab({ workspaceId }: WorkspaceInvitesTabProps) {
     try {
       reportMutation(
         await workspaceInviteRepository.resend(workspaceId, invite.id),
-        "邀请已重新发送",
+        "\u9080\u8bf7\u5df2\u91cd\u65b0\u52a0\u5165\u53d1\u9001\u961f\u5217",
       );
     } catch (caught) {
       setError(errorMessage(caught, "邀请重发失败"));
@@ -251,8 +267,11 @@ function InviteSection({
                   <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>{ROLE_LABELS[invite.role]}</span>
                     <Badge variant={invite.deliveryStatus === "failed" ? "destructive" : "outline"}>
-                      {invite.deliveryStatus === "failed" ? "发送失败" : STATUS_LABELS[invite.status]}
+                      {DELIVERY_STATUS_LABELS[invite.deliveryStatus]}
                     </Badge>
+                    {invite.status !== "pending" ? (
+                      <span>{STATUS_LABELS[invite.status]}</span>
+                    ) : null}
                   </span>
                 </div>
                 {invite.status === "pending" ? (

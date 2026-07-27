@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceInviteSummary } from "../../../../../shared/workspaceInvites";
@@ -54,7 +54,7 @@ describe("WorkspaceInvitesTab", () => {
   it("requires an explicit role before sending an invitation", async () => {
     const user = userEvent.setup();
     const created = invite({ id: "invite-created", updatedAt: now, lastSentAt: now });
-    inviteRepositoryMock.create.mockResolvedValue({ deliveryWarning: null, invite: created });
+    inviteRepositoryMock.create.mockResolvedValue({ deliveryQueued: true, invite: created });
     render(<WorkspaceInvitesTab workspaceId="workspace-1" />);
 
     await user.type(screen.getByLabelText("成员邮箱"), "member@example.com");
@@ -69,7 +69,7 @@ describe("WorkspaceInvitesTab", () => {
       "member@example.com",
       "editor",
     );
-    expect(await screen.findByText("邀请已发送")).toBeInTheDocument();
+    expect(await screen.findByText("邀请已加入发送队列")).toBeInTheDocument();
   });
 
   it("shows the resend cooldown and exposes resend and revoke for pending invitations", async () => {
@@ -81,7 +81,7 @@ describe("WorkspaceInvitesTab", () => {
     });
     inviteRepositoryMock.listSent.mockResolvedValue([pending]);
     inviteRepositoryMock.resend.mockResolvedValue({
-      deliveryWarning: null,
+      deliveryQueued: true,
       invite: invite({ updatedAt: now, lastSentAt: now }),
     });
     inviteRepositoryMock.revoke.mockResolvedValue(undefined);
@@ -109,13 +109,15 @@ describe("WorkspaceInvitesTab", () => {
       invite({ id: "invite-accepted", status: "accepted", email: "joined@example.com" }),
     ]);
     inviteRepositoryMock.create.mockResolvedValue({
-      deliveryWarning: null,
+      deliveryQueued: true,
       invite: invite({ id: "invite-again", email: "again@example.com", updatedAt: now }),
     });
     render(<WorkspaceInvitesTab workspaceId="workspace-1" />);
 
     expect(await screen.findByText("最近 30 天")).toBeInTheDocument();
-    expect(screen.getByText("已接受")).toBeInTheDocument();
+    const acceptedRow = screen.getByTestId("workspace-invite-invite-accepted");
+    expect(within(acceptedRow).getByText("已发送")).toBeInTheDocument();
+    expect(within(acceptedRow).getByText("已接受")).toBeInTheDocument();
     const expiredRow = screen.getByTestId("workspace-invite-invite-expired");
     await user.click(within(expiredRow).getByRole("button", { name: "重新邀请" }));
 
@@ -124,5 +126,73 @@ describe("WorkspaceInvitesTab", () => {
       "again@example.com",
       "editor",
     );
+  });
+
+  it("polls silently while delivery is pending and stops after it settles", async () => {
+    vi.useFakeTimers();
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    inviteRepositoryMock.listSent
+      .mockResolvedValueOnce([invite({ deliveryStatus: "pending" })])
+      .mockResolvedValueOnce([invite({ deliveryStatus: "sent" })]);
+    try {
+      render(<WorkspaceInvitesTab workspaceId="workspace-1" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(inviteRepositoryMock.listSent).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+      expect(inviteRepositoryMock.listSent).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(inviteRepositoryMock.listSent).toHaveBeenCalledTimes(2);
+      expect(consoleError.mock.calls.flat().join("\n"))
+        .not.toContain("WorkspaceInvitesTab inside a test was not wrapped in act");
+    } finally {
+      vi.useRealTimers();
+      consoleError.mockRestore();
+    }
+  });
+
+  it.each([
+    ["pending", "待发送"],
+    ["sent", "已发送"],
+    ["failed", "发送失败"],
+  ] as const)("labels %s delivery as %s", async (deliveryStatus, label) => {
+    inviteRepositoryMock.listSent.mockResolvedValue([
+      invite({ deliveryStatus }),
+    ]);
+    render(<WorkspaceInvitesTab workspaceId="workspace-1" />);
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
+  it("clears the delivery poll when the workspace changes or the tab unmounts", async () => {
+    vi.useFakeTimers();
+    inviteRepositoryMock.listSent.mockResolvedValue([
+      invite({ deliveryStatus: "pending" }),
+    ]);
+    try {
+      const view = render(<WorkspaceInvitesTab workspaceId="workspace-1" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      view.rerender(<WorkspaceInvitesTab workspaceId="workspace-2" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      view.unmount();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(inviteRepositoryMock.listSent).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
