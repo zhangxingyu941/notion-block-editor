@@ -23,6 +23,7 @@ POSTGRES_PASSWORD=<long-random-password>
 AUTH_HASH_SECRET=<at-least-32-random-bytes>
 AUTH_COOKIE_SECURE=true
 BACKGROUND_JOB_CONCURRENCY=4
+METRICS_TOKEN=<long-random-prometheus-bearer-token>
 AUTH_CREDENTIAL_KEY_ID=<generated-key-id>
 AUTH_CREDENTIAL_PRIVATE_KEY_HOST_FILE=.secrets/auth-credential-private.pem
 
@@ -61,7 +62,21 @@ docker compose logs -f worker web collaboration
 
 ```bash
 curl --fail http://127.0.0.1:3000/api/health
+curl --fail http://127.0.0.1:3000/api/ready
+curl --fail -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:3000/api/metrics
 ```
+
+`/api/health` 只表示 Web 进程存活；`/api/ready` 在 PostgreSQL 模式下验证数据库连接。Prometheus 必须以 `Authorization: Bearer <METRICS_TOKEN>` 抓取 `/api/metrics`，不要让反向代理缓存该响应或记录 Authorization 头。
+
+常用查询包括：
+
+```promql
+histogram_quantile(0.95, sum(rate(nexus_http_request_duration_seconds_bucket[5m])) by (le, route))
+sum(rate(nexus_http_requests_total{status_class="5xx"}[5m])) by (route)
+nexus_database_pool_connections{state="waiting"}
+```
+
+回滚包含可观测性功能的版本前，先停止 Prometheus 对 `/api/metrics` 的抓取，再回滚 Web 镜像；不要把 `METRICS_TOKEN` 写进日志、告警摘要或工单。
 
 ## 4. HTTPS 与 WebSocket 反向代理
 

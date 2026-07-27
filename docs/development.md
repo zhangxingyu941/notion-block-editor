@@ -84,6 +84,18 @@ docker compose down
 | `pnpm build` | 验证生产构建 |
 | `docker compose config --quiet` | 验证 Compose 和环境变量插值 |
 
+## 可观测性检查
+
+`/api/health` 是无依赖的存活检查；`/api/ready` 会在 PostgreSQL 模式下执行数据库探针。本地未配置 `DATABASE_URL` 时，ready 响应会明确返回 `mode: "local"`。
+
+```bash
+curl --fail http://127.0.0.1:3000/api/health
+curl --fail http://127.0.0.1:3000/api/ready
+curl --fail -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:3000/api/metrics
+```
+
+指标端点必须提供 `METRICS_TOKEN`；未提供或不匹配时返回 `401`。不要把 token 放入浏览器代码、截图、日志或提交的 `.env` 文件。
+
 ## 环境变量要点
 
 | 变量 | 本地开发用途 |
@@ -92,6 +104,7 @@ docker compose down
 | `REDIS_URL` | Redis 连接，例如 `redis://127.0.0.1:6379` |
 | `AUTH_HASH_SECRET` | 验证码、限流与邀请令牌 HMAC 密钥 |
 | `AUTH_COOKIE_SECURE` | 本地 HTTP 通常设为 `false`；HTTPS 环境必须为 `true` |
+| `METRICS_TOKEN` | Prometheus 指标端点的 Bearer token，只由 Web 服务使用 |
 | `NEXT_PUBLIC_COLLABORATION_URL` | 浏览器连接协同服务的 WebSocket 地址 |
 | `BACKGROUND_JOB_CONCURRENCY` | 单个后台 worker 同时处理的任务数，默认 `4` |
 | `SMTP_*` | 本地可使用真实 SMTP；E2E 可使用 `AUTH_MAIL_CAPTURE_FILE` 捕获邮件 |
