@@ -62,4 +62,5 @@ process.on("SIGTERM", () => {
 });
 
 startProcess("协同服务", ["dev:collab"], process.env);
+startProcess("后台任务 worker", ["dev:worker"], process.env);
 startProcess("Next 开发服务", ["dev"]);

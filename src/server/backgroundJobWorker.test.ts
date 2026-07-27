@@ -3,6 +3,7 @@ import type { BackgroundJob } from "./backgroundJobQueue";
 import {
   BackgroundJobWorker,
   PermanentBackgroundJobError,
+  parseBackgroundJobConcurrency,
   RetryableBackgroundJobError,
   type BackgroundJobWorkerOptions,
 } from "./backgroundJobWorker";
@@ -40,6 +41,22 @@ describe("BackgroundJobWorker", () => {
     sleep = vi.fn(async () => undefined);
     worker = createWorker();
   });
+
+  it.each([
+    [undefined, 4],
+    ["1", 1],
+    ["8", 8],
+  ])("parses worker concurrency %s", (value, expected) => {
+    expect(parseBackgroundJobConcurrency(value)).toBe(expected);
+  });
+
+  it.each(["0", "-1", "1.5", "abc"])(
+    "rejects invalid worker concurrency %s",
+    (value) => {
+      expect(() => parseBackgroundJobConcurrency(value))
+        .toThrow("BACKGROUND_JOB_CONCURRENCY");
+    },
+  );
 
   it("dispatches one claimed job and completes it", async () => {
     queue.claimNext.mockResolvedValueOnce({

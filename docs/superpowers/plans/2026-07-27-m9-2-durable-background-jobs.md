@@ -1562,7 +1562,7 @@ git commit -m "feat: track queued invitation delivery"
 - Modify: docs/deployment.md
 - Modify: docs/features.md
 
-- [ ] **Step 1: 写 worker 入口所需的配置测试**
+- [x] **Step 1: 写 worker 入口所需的配置测试**
 
 在 backgroundJobWorker.test.ts 增加并导出 parseBackgroundJobConcurrency：
 
@@ -1584,7 +1584,7 @@ it.each(["0", "-1", "1.5", "abc"])(
 );
 ~~~
 
-- [ ] **Step 2: 运行配置测试确认 RED**
+- [x] **Step 2: 运行配置测试确认 RED**
 
 Run:
 
@@ -1594,7 +1594,7 @@ pnpm test --run src/server/backgroundJobWorker.test.ts
 
 Expected: FAIL，配置解析函数不存在。
 
-- [ ] **Step 3: 创建 worker 入口**
+- [x] **Step 3: 创建 worker 入口**
 
 background-worker.ts 必须：
 
@@ -1615,7 +1615,7 @@ package.json 增加：
 
 dev-fullstack.mjs 在协同服务和 Next 服务之外启动 dev:worker。
 
-- [ ] **Step 4: 添加 Docker worker**
+- [x] **Step 4: 添加 Docker worker**
 
 Dockerfile 增加与 collaboration 相同 deps 基础的 worker target：
 
@@ -1629,7 +1629,7 @@ CMD ["pnpm", "worker"]
 
 docker-compose.yml 增加 worker 服务，复用 x-app-environment，并显式传入 APP_URL、SMTP_*、AUTH_MAIL_CAPTURE_*、BACKGROUND_JOB_CONCURRENCY。depends_on migrate completed 和 postgres healthy；restart unless-stopped；挂载 uploads_data 到 /app/server/data/uploads。
 
-- [ ] **Step 5: 更新配置和中文运维文档**
+- [x] **Step 5: 更新配置和中文运维文档**
 
 .env.example 增加：
 
@@ -1644,7 +1644,7 @@ deployment.md 增加迁移 -> worker -> web 发布顺序、查看 worker 日志�
 
 features.md 把“SMTP 失败立即返回告警”更新为“邀请先进入队列，界面显示待发送/已发送/失败并允许重发”。
 
-- [ ] **Step 6: 验证配置和构建**
+- [x] **Step 6: 验证配置和构建**
 
 Run:
 
@@ -1657,7 +1657,7 @@ pnpm build
 
 Expected: 全部 exit 0，Compose 包含 worker 服务。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ~~~powershell
 git add scripts/background-worker.ts package.json scripts/dev-fullstack.mjs Dockerfile docker-compose.yml .env.example docs/development.md docs/deployment.md docs/features.md src/server/backgroundJobWorker.ts src/server/backgroundJobWorker.test.ts

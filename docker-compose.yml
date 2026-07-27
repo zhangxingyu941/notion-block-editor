@@ -108,6 +108,34 @@ services:
       - uploads_data:/app/server/data/uploads
       - ${AUTH_CREDENTIAL_PRIVATE_KEY_HOST_FILE:-.secrets/auth-credential-private.pem}:/run/secrets/auth-credential-private.pem:ro
 
+  worker:
+    build:
+      context: .
+      target: worker
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
+    restart: unless-stopped
+    init: true
+    environment:
+      <<: *app-environment
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      AUTH_MAIL_CAPTURE_FILE: ${AUTH_MAIL_CAPTURE_FILE:-}
+      AUTH_MAIL_CAPTURE_ALLOW_PRODUCTION: ${AUTH_MAIL_CAPTURE_ALLOW_PRODUCTION:-false}
+      BACKGROUND_JOB_CONCURRENCY: ${BACKGROUND_JOB_CONCURRENCY:-4}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    volumes:
+      - uploads_data:/app/server/data/uploads
+
   collaboration:
     build:
       context: .

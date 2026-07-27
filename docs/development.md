@@ -43,13 +43,13 @@ pnpm db:smoke
 pnpm dev:fullstack
 ```
 
-Web 默认监听 `http://localhost:3000`，协同服务默认监听 `ws://localhost:1234`。也可以分别运行 `pnpm dev` 与 `pnpm dev:collab`。
+Web 默认监听 `http://localhost:3000`，协同服务默认监听 `ws://localhost:1234`。`pnpm dev:fullstack` 还会启动后台 worker，它消费邀请邮件等 PostgreSQL 队列任务。也可以分别运行 `pnpm dev`、`pnpm dev:collab` 与 `pnpm dev:worker`。
 
 启动前运行 `pnpm db:smoke`。若出现 `ECONNREFUSED 127.0.0.1:5432`，先启动 PostgreSQL；若出现 `database "nexus" does not exist`，先运行 `pnpm db:migrate`。
 
 ### 完整 Docker Compose
 
-完整 Compose 同时运行 PostgreSQL、Redis、迁移、Web 和协同服务，适合验收或接近生产的本地测试：
+完整 Compose 同时运行 PostgreSQL、Redis、迁移、Web、后台 worker 和协同服务，适合验收或接近生产的本地测试：
 
 ```bash
 pnpm auth:keygen
@@ -61,7 +61,7 @@ docker compose ps
 查看日志：
 
 ```bash
-docker compose logs -f web collaboration
+docker compose logs -f web worker collaboration
 ```
 
 停止服务但保留数据卷：
@@ -93,6 +93,7 @@ docker compose down
 | `AUTH_HASH_SECRET` | 验证码、限流与邀请令牌 HMAC 密钥 |
 | `AUTH_COOKIE_SECURE` | 本地 HTTP 通常设为 `false`；HTTPS 环境必须为 `true` |
 | `NEXT_PUBLIC_COLLABORATION_URL` | 浏览器连接协同服务的 WebSocket 地址 |
+| `BACKGROUND_JOB_CONCURRENCY` | 单个后台 worker 同时处理的任务数，默认 `4` |
 | `SMTP_*` | 本地可使用真实 SMTP；E2E 可使用 `AUTH_MAIL_CAPTURE_FILE` 捕获邮件 |
 
 完整变量说明与生产约束请查看[生产部署](deployment.md)。

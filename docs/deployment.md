@@ -1,6 +1,6 @@
 # Nexus 生产部署
 
-Nexus 使用 Docker Compose 运行 PostgreSQL、Redis、数据库迁移、Next.js Web 和协同 WebSocket 服务。当前部署方式适合单台 Linux 服务器；建议至少 2 核 4 GB 内存。2 核 2 GB 可以低负载运行，但不适合在服务器上频繁构建镜像。
+Nexus 使用 Docker Compose 运行 PostgreSQL、Redis、数据库迁移、Next.js Web、后台 worker 和协同 WebSocket 服务。当前部署方式适合单台 Linux 服务器；建议至少 2 核 4 GB 内存。2 核 2 GB 可以低负载运行，但不适合在服务器上频繁构建镜像。
 
 ## 1. 准备服务器
 
@@ -22,6 +22,7 @@ cp .env.example .env
 POSTGRES_PASSWORD=<long-random-password>
 AUTH_HASH_SECRET=<at-least-32-random-bytes>
 AUTH_COOKIE_SECURE=true
+BACKGROUND_JOB_CONCURRENCY=4
 AUTH_CREDENTIAL_KEY_ID=<generated-key-id>
 AUTH_CREDENTIAL_PRIVATE_KEY_HOST_FILE=.secrets/auth-credential-private.pem
 
@@ -45,18 +46,18 @@ pnpm auth:keygen
 
 该命令会生成 `.secrets/auth-credential-private.pem` 并输出 `AUTH_CREDENTIAL_KEY_ID`。私钥必须保留在服务器并定期备份；不要提交或通过普通聊天、日志发送。
 
-生产注册、密码重置和工作区邀请依赖 SMTP。若未配置 SMTP，应用可以启动，但相关邮件流程无法使用。
+生产注册、密码重置和工作区邀请依赖 SMTP。若未配置 SMTP，应用可以启动，但相关邮件流程无法使用。`AUTH_HASH_SECRET` 同时保护邀请令牌和后台任务载荷；存在待处理任务时不得更换它。
 
 ## 3. 启动与验证
 
 ```bash
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d --build migrate worker web collaboration
 docker compose ps
-docker compose logs -f web collaboration
+docker compose logs -f worker web collaboration
 ```
 
-`migrate` 服务会在 Web 与协同服务启动前执行幂等迁移。部署完成后访问：
+`migrate` 服务会先执行幂等迁移，之后 worker、Web 与协同服务才启动。部署完成后访问：
 
 ```bash
 curl --fail http://127.0.0.1:3000/api/health
@@ -122,6 +123,22 @@ docker stats
 docker system df
 df -h
 free -h
+```
+
+邀请邮件由 `worker` 消费持久化队列。如果邮件没有投递，先查看 `docker compose logs worker`，再按状态查看队列：
+
+```bash
+docker compose exec -T postgres psql -U postgres -d nexus -c "SELECT status, COUNT(*) FROM background_jobs GROUP BY status ORDER BY status"
+```
+
+维护或更换 `AUTH_HASH_SECRET` 前，先停止 Web 防止新任务入队，并确认上述查询中没有 `pending` 或 `running` 任务。若需回滚到不支持后台任务的版本，先排空或明确放弃队列，再使用以下 SQL 回退模式：
+
+```sql
+DROP INDEX IF EXISTS background_jobs_completed_idx;
+DROP INDEX IF EXISTS background_jobs_running_lease_idx;
+DROP INDEX IF EXISTS background_jobs_pending_idx;
+DROP TABLE IF EXISTS background_jobs;
+DELETE FROM schema_migrations WHERE id = '2026-07-27-durable-background-jobs';
 ```
 
 40 GB 系统盘在低负载早期通常足够，但 Docker 构建缓存、数据库与上传文件会持续增长。定期清理无用构建缓存，并监控磁盘使用率；上传量增加后建议迁移到 S3 兼容对象存储。

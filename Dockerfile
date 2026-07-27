@@ -28,6 +28,12 @@ USER node
 EXPOSE 1234
 CMD ["pnpm", "exec", "tsx", "scripts/collaboration-server.ts"]
 
+FROM deps AS worker
+ENV NODE_ENV=production
+COPY . .
+USER node
+CMD ["pnpm", "worker"]
+
 FROM base AS runner
 ENV HOSTNAME=0.0.0.0
 ENV NODE_ENV=production

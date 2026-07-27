@@ -8,6 +8,7 @@ import {
 
 const DEFAULT_CLEANUP_EVERY_MS = 60 * 60_000;
 const DEFAULT_CONCURRENCY = 1;
+const DEFAULT_ENV_CONCURRENCY = 4;
 const DEFAULT_IDLE_POLL_MS = 1_000;
 const MAX_CLAIM_FAILURE_BACKOFF_MS = 30_000;
 
@@ -34,6 +35,19 @@ export class PermanentBackgroundJobError extends Error {
     super(code);
     this.name = "PermanentBackgroundJobError";
   }
+}
+
+export function parseBackgroundJobConcurrency(value: string | undefined): number {
+  if (value === undefined) return DEFAULT_ENV_CONCURRENCY;
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new Error("BACKGROUND_JOB_CONCURRENCY must be a positive integer");
+  }
+
+  const concurrency = Number(value);
+  if (!Number.isSafeInteger(concurrency)) {
+    throw new Error("BACKGROUND_JOB_CONCURRENCY must be a positive integer");
+  }
+  return concurrency;
 }
 
 export interface BackgroundJobWorkerOptions {
