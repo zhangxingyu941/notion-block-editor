@@ -1671,7 +1671,7 @@ git commit -m "feat: run a dedicated background worker"
 - Modify: e2e/support.ts
 - Modify: e2e/workspace-invitations.spec.ts
 
-- [ ] **Step 1: 让邮件等待函数区分重发前后的 URL**
+- [x] **Step 1: 让邮件等待函数区分重发前后的 URL**
 
 把 helper 改为：
 
@@ -1708,7 +1708,7 @@ export function backgroundJobCount(
 }
 ~~~
 
-- [ ] **Step 2: 更新 E2E 断言**
+- [x] **Step 2: 更新 E2E 断言**
 
 创建邀请后先断言管理页出现“待发送”，随后轮询变为“已发送”，再读取捕获 URL。
 
@@ -1725,7 +1725,7 @@ await expectInviteUrlResolved(browser, secondInviteUrl);
 
 测试结束前断言 workspace-invite.delivery 不存在 pending/running 重复任务，并保留旧链接失效、撤销和过期行为。
 
-- [ ] **Step 3: 启动更新后的 Docker 服务**
+- [x] **Step 3: 启动更新后的 Docker 服务**
 
 Run:
 
@@ -1736,7 +1736,7 @@ docker compose ps
 
 Expected: postgres、redis、web、worker、collaboration 运行；migrate 成功退出。
 
-- [ ] **Step 4: 运行关键 E2E**
+- [x] **Step 4: 运行关键 E2E**
 
 Run:
 
@@ -1746,7 +1746,7 @@ pnpm exec playwright test e2e/workspace-invitations.spec.ts
 
 Expected: 全部 PASS；worker 日志无原始令牌、URL 或邮箱。
 
-- [ ] **Step 5: 运行全量验证**
+- [x] **Step 5: 运行全量验证**
 
 Run:
 
@@ -1767,7 +1767,7 @@ Expected:
 - Next production build exit 0。
 - git diff --check 无输出。
 
-- [ ] **Step 6: 检查验收数据和敏感信息**
+- [x] **Step 6: 检查验收数据和敏感信息**
 
 Run:
 
@@ -1783,7 +1783,7 @@ docker compose logs worker
 - worker 日志只包含 jobId、type、attempts、workerId 和固定错误码。
 - sent/failed 邀请状态与任务终态一致。
 
-- [ ] **Step 7: 提交 E2E 和验收改动**
+- [x] **Step 7: 提交 E2E 和验收改动**
 
 ~~~powershell
 git add e2e/support.ts e2e/workspace-invitations.spec.ts

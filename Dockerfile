@@ -31,7 +31,11 @@ CMD ["pnpm", "exec", "tsx", "scripts/collaboration-server.ts"]
 FROM deps AS worker
 ENV NODE_ENV=production
 COPY . .
-USER node
+RUN addgroup --system --gid 1001 nodejs \
+  && adduser --system --uid 1001 nextjs \
+  && mkdir -p server/data/uploads \
+  && chown -R nextjs:nodejs server
+USER nextjs
 CMD ["pnpm", "worker"]
 
 FROM base AS runner

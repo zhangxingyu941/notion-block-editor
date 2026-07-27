@@ -1,6 +1,7 @@
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   ageWorkspaceInviteForResend,
+  backgroundJobCount,
   cleanupAcceptanceData,
   createAcceptanceIdentity,
   expireWorkspaceInvite,
@@ -24,7 +25,8 @@ test.describe("workspace invitation lifecycle", () => {
     const recipient = createAcceptanceIdentity("workspace-invite-new");
     const workspaceName = personalWorkspaceName(owner.displayName);
     await openOwnerWorkspace(page, owner);
-    await sendWorkspaceInvite(page, workspaceName, recipient.email);
+    const ownerDialog = await sendWorkspaceInvite(page, workspaceName, recipient.email);
+    await expect(sentInviteRow(ownerDialog, recipient.email)).toContainText("已发送");
     const inviteUrl = await waitForCapturedInvite(recipient.email);
 
     const recipientContext = await browser.newContext();
@@ -125,13 +127,25 @@ test.describe("workspace invitation lifecycle", () => {
         && new URL(response.url()).pathname.endsWith("/resend");
     });
     await row.getByRole("button", { name: "重发", exact: true }).click();
-    expect((await resendResponse).ok()).toBe(true);
-    await expect(ownerDialog.getByRole("status")).toHaveText("邀请已重新发送");
+    expect((await resendResponse).status()).toBe(202);
+    await expect(ownerDialog.getByRole("status")).toHaveText("邀请已重新加入发送队列");
+    await expect(row).toContainText("待发送");
 
-    const secondInviteUrl = await waitForCapturedInvite(recipient.email);
+    const secondInviteUrl = await waitForCapturedInvite(recipient.email, {
+      excludingUrl: firstInviteUrl,
+    });
     expect(secondInviteUrl).not.toBe(firstInviteUrl);
+    await expect(row).toContainText("已发送");
     await expectInviteUrlRejected(browser, firstInviteUrl, "invite_not_found");
     await expectInviteUrlResolved(browser, secondInviteUrl);
+    await expect.poll(() => backgroundJobCount(
+      "workspace-invite.delivery",
+      "pending",
+    )).toBe("0");
+    await expect.poll(() => backgroundJobCount(
+      "workspace-invite.delivery",
+      "running",
+    )).toBe("0");
   });
 
   test("does not allow revoked or expired email invitations to be accepted", async ({ browser, page }) => {
@@ -202,7 +216,7 @@ async function submitWorkspaceInvite(page: Page, dialog: Locator, email: string)
   });
   await dialog.getByRole("button", { name: "发送邀请" }).click();
   expect((await createResponse).status()).toBe(201);
-  await expect(sentInviteRow(dialog, email)).toBeVisible();
+  await expect(sentInviteRow(dialog, email)).toContainText("待发送");
 }
 
 function sentInviteRow(dialog: Locator, email: string) {

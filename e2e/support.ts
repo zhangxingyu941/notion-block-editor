@@ -124,15 +124,34 @@ export async function waitForCapturedCode(
   throw new Error(`No captured ${purpose} mail for ${email}`);
 }
 
-export async function waitForCapturedInvite(email: string) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+export async function waitForCapturedInvite(
+  email: string,
+  options: { excludingUrl?: string } = {},
+) {
+  for (let attempt = 0; attempt < 150; attempt += 1) {
     const match = [...readMailCaptures()].reverse().find((capture) =>
       capture.to === email && capture.purpose === "workspace-invite",
     );
-    if (match && typeof match.url === "string") return match.url;
+    if (
+      match
+      && typeof match.url === "string"
+      && match.url !== options.excludingUrl
+    ) {
+      return match.url;
+    }
     await new Promise((resolvePromise) => setTimeout(resolvePromise, 100));
   }
   throw new Error("No captured workspace invitation for " + email);
+}
+
+export function backgroundJobCount(
+  type: string,
+  status: "pending" | "running" | "succeeded" | "failed" | "cancelled",
+) {
+  return queryScalar(
+    "SELECT COUNT(*) FROM background_jobs WHERE type = :'type' AND status = :'status'",
+    { status, type },
+  );
 }
 
 export function ageWorkspaceInviteForResend(email: string) {
@@ -154,13 +173,12 @@ export function runSql(sql: string, variables: Record<string, string | number> =
     "psql",
     "-v",
     "ON_ERROR_STOP=1",
-    ...psqlVariables(variables),
     "-U",
     "postgres",
     "-d",
     "nexus",
     "-c",
-    sql,
+    interpolateSqlVariables(sql, variables),
   ]);
 }
 
@@ -172,7 +190,6 @@ export function queryScalar(sql: string, variables: Record<string, string | numb
     "psql",
     "-v",
     "ON_ERROR_STOP=1",
-    ...psqlVariables(variables),
     "-U",
     "postgres",
     "-d",
@@ -180,7 +197,7 @@ export function queryScalar(sql: string, variables: Record<string, string | numb
     "-A",
     "-t",
     "-c",
-    sql,
+    interpolateSqlVariables(sql, variables),
   ]).trim();
 }
 
@@ -218,7 +235,7 @@ export function cleanupAcceptanceData() {
     "-d",
     "nexus",
     "-c",
-    "DELETE FROM auth_audit_events WHERE user_id IN (SELECT id FROM app_users WHERE email LIKE 'e2e-%@example.com' OR email LIKE 'collab-%@example.com' OR email LIKE 'workspace-%@example.com' OR email LIKE 'members-%@example.com' OR email LIKE 'deletion-%@example.com'); DELETE FROM editor_workspaces WHERE id IN (SELECT DISTINCT members.workspace_id FROM workspace_members members INNER JOIN app_users users ON users.id = members.user_id WHERE users.email LIKE 'e2e-%@example.com' OR users.email LIKE 'collab-%@example.com' OR users.email LIKE 'workspace-%@example.com' OR users.email LIKE 'members-%@example.com' OR users.email LIKE 'deletion-%@example.com'); DELETE FROM app_users WHERE email LIKE 'e2e-%@example.com' OR email LIKE 'collab-%@example.com' OR email LIKE 'workspace-%@example.com' OR email LIKE 'members-%@example.com' OR email LIKE 'deletion-%@example.com';",
+    "DELETE FROM background_jobs WHERE type = 'workspace-invite.delivery'; DELETE FROM auth_audit_events WHERE user_id IN (SELECT id FROM app_users WHERE email LIKE 'e2e-%@example.com' OR email LIKE 'collab-%@example.com' OR email LIKE 'workspace-%@example.com' OR email LIKE 'members-%@example.com' OR email LIKE 'deletion-%@example.com'); DELETE FROM editor_workspaces WHERE id IN (SELECT DISTINCT members.workspace_id FROM workspace_members members INNER JOIN app_users users ON users.id = members.user_id WHERE users.email LIKE 'e2e-%@example.com' OR users.email LIKE 'collab-%@example.com' OR users.email LIKE 'workspace-%@example.com' OR users.email LIKE 'members-%@example.com' OR users.email LIKE 'deletion-%@example.com'); DELETE FROM app_users WHERE email LIKE 'e2e-%@example.com' OR email LIKE 'collab-%@example.com' OR email LIKE 'workspace-%@example.com' OR email LIKE 'members-%@example.com' OR email LIKE 'deletion-%@example.com';",
   ]);
   dockerCompose([
     "exec",
@@ -273,8 +290,17 @@ function updatePendingWorkspaceInvite(email: string, assignment: string) {
   }
 }
 
-function psqlVariables(variables: Record<string, string | number>) {
-  return Object.entries(variables).flatMap(([name, value]) => ["-v", `${name}=${value}`]);
+function interpolateSqlVariables(
+  sql: string,
+  variables: Record<string, string | number>,
+) {
+  return sql.replace(/:'([A-Za-z_][A-Za-z0-9_]*)'/g, (match, name: string) => {
+    const value = variables[name];
+    if (value === undefined) {
+      throw new Error(`Missing SQL variable: ${name}`);
+    }
+    return `'${String(value).replaceAll("'", "''")}'`;
+  });
 }
 
 function parseCredentialChallenge(payload: unknown) {
