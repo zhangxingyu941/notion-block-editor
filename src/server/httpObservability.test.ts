@@ -83,4 +83,20 @@ describe("HTTP observability", () => {
     });
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain("secret-token");
   });
+
+  it("keeps the default logger silent in tests", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.stubEnv("NODE_ENV", "test");
+
+    const wrapper = createHttpObservability({
+      now: () => 1_000,
+    });
+    await wrapper.wrap("/api/health", async () => new Response())(
+      new Request("http://localhost/api/health"),
+    );
+
+    expect(info).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+    info.mockRestore();
+  });
 });

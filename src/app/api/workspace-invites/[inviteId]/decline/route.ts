@@ -1,6 +1,7 @@
 import { workspaceErrorResponse } from "@/app/api/workspaceErrorResponse";
 import { createPostgresServices } from "@/server/applicationServices";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
+import { withApiObservability } from "@/server/httpObservability";
 import { WorkspaceDomainError } from "@/server/workspaceErrors";
 import { createWorkspaceInviteRecipientRouteHandlers } from "../../handlers";
 
@@ -8,11 +9,14 @@ interface InviteRouteContext {
   params: Promise<{ inviteId: string }>;
 }
 
-export async function POST(request: Request, context: InviteRouteContext) {
+export const POST = withApiObservability("/api/workspace-invites/[inviteId]/decline", async (
+  request: Request,
+  context: InviteRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return unavailableResponse();
   const { inviteId } = await context.params;
   return createHandlers().declineById(request, inviteId);
-}
+});
 
 function createHandlers() {
   const {

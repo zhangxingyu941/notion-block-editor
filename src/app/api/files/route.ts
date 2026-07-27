@@ -1,9 +1,10 @@
 import { createPostgresServices } from "../../../server/applicationServices";
 import { hasDatabaseConfiguration } from "../../../server/database/pool";
+import { withApiObservability } from "../../../server/httpObservability";
 import { createObjectStorage } from "../../../server/objectStorage";
 import { createFileRouteHandlers } from "./handlers";
 
-export async function POST(request: Request) {
+export const POST = withApiObservability("/api/files", async (request: Request) => {
   const objectStorage = createObjectStorage();
 
   if (hasDatabaseConfiguration()) {
@@ -11,4 +12,4 @@ export async function POST(request: Request) {
   }
 
   return createFileRouteHandlers({ objectStorage }).POST(request);
-}
+});

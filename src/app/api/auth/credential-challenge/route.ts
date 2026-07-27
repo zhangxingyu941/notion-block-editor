@@ -3,10 +3,11 @@ import { createPostgresServices } from "../../../../server/applicationServices";
 import { getAuthCredentialService } from "../../../../server/authCredentialServices";
 import { getAuthRequestSecurity } from "../../../../server/authRequestSecurity";
 import { hasDatabaseConfiguration } from "../../../../server/database/pool";
+import { withApiObservability } from "../../../../server/httpObservability";
 import { authCredentialServiceUnavailableResponse } from "../authCredentialResponse";
 import { createCredentialChallengeRouteHandler } from "./handlers";
 
-export async function POST(request: Request) {
+export const POST = withApiObservability("/api/auth/credential-challenge", async (request: Request) => {
   if (!hasDatabaseConfiguration()) {
     return withNoStore(NextResponse.json(
       { error: "当前未启用 PostgreSQL 模式" },
@@ -25,7 +26,7 @@ export async function POST(request: Request) {
   } catch {
     return withNoStore(authCredentialServiceUnavailableResponse());
   }
-}
+});
 
 function withNoStore(response: NextResponse) {
   response.headers.set("Cache-Control", "no-store");

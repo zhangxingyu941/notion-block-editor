@@ -1,11 +1,12 @@
 import { workspaceErrorResponse } from "@/app/api/workspaceErrorResponse";
 import { createPostgresServices } from "@/server/applicationServices";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
+import { withApiObservability } from "@/server/httpObservability";
 import { WorkspaceDomainError } from "@/server/workspaceErrors";
 import { createWorkspaceLifecycleRouteHandlers } from "../lifecycleHandlers";
 import { scheduleWorkspacePurge } from "../purgeScheduler";
 
-export async function GET(request: Request) {
+export const GET = withApiObservability("/api/workspaces/trash", async (request: Request) => {
   if (!hasDatabaseConfiguration()) return unavailableResponse();
 
   const services = createPostgresServices();
@@ -16,7 +17,7 @@ export async function GET(request: Request) {
   }).listTrash(request);
   scheduleWorkspacePurge(() => services.workspacePurgeService.purgeExpired(3));
   return response;
-}
+});
 
 function unavailableResponse() {
   return workspaceErrorResponse(new WorkspaceDomainError(

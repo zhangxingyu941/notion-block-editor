@@ -1,13 +1,14 @@
 import { workspaceErrorResponse } from "@/app/api/workspaceErrorResponse";
 import { createPostgresServices } from "@/server/applicationServices";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
+import { withApiObservability } from "@/server/httpObservability";
 import { WorkspaceDomainError } from "@/server/workspaceErrors";
 import { createWorkspaceInviteRecipientRouteHandlers } from "./handlers";
 
-export async function GET(request: Request) {
+export const GET = withApiObservability("/api/workspace-invites", async (request: Request) => {
   if (!hasDatabaseConfiguration()) return unavailableResponse();
   return createHandlers().list(request);
-}
+});
 
 function createHandlers() {
   const {
