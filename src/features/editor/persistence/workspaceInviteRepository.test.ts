@@ -35,7 +35,7 @@ describe("workspaceInviteRepository", () => {
 
   it("creates and resends invitations with exact payloads and encoded path parameters", async () => {
     const mutation: WorkspaceInviteMutationResponse = {
-      deliveryWarning: null,
+      deliveryQueued: true,
       invite: sentInvite(),
     };
     const fetchSpy = vi.spyOn(globalThis, "fetch")

@@ -32,9 +32,6 @@ export interface ReceivedWorkspaceInvite {
 }
 
 export interface WorkspaceInviteMutationResponse {
+  deliveryQueued: true;
   invite: WorkspaceInviteSummary;
-  deliveryWarning: null | {
-    code: "invite_delivery_failed";
-    error: string;
-  };
 }

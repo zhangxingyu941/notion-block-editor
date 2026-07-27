@@ -9,27 +9,19 @@ import {
   WorkspaceInviteRateLimitUnavailableError,
   type WorkspaceInviteRateLimiter,
 } from "@/server/workspaceInviteRateLimiter";
-import type { WorkspaceInviteMailer } from "@/server/workspaceInviteMailer";
 
 interface WorkspaceInviteRouteDependencies {
-  appUrl: string;
   authStore: Pick<PostgresAuthStore, "getUserBySessionToken">;
   inviteStore: Pick<
     PostgresWorkspaceInviteStore,
     | "assertOwnerAccess"
     | "createInvite"
     | "listOwnerInvites"
-    | "markDeliveryResult"
     | "resendInvite"
     | "revokeInvite"
   >;
   limiter: WorkspaceInviteRateLimiter;
-  mailer: Pick<WorkspaceInviteMailer, "send">;
 }
-
-type PendingInviteDelivery = Awaited<
-  ReturnType<WorkspaceInviteRouteDependencies["inviteStore"]["createInvite"]>
->;
 
 type ParsedCreateInput = {
   email: string;
@@ -37,11 +29,9 @@ type ParsedCreateInput = {
 };
 
 export function createWorkspaceInviteRouteHandlers({
-  appUrl,
   authStore,
   inviteStore,
   limiter,
-  mailer,
 }: WorkspaceInviteRouteDependencies) {
   async function authenticate(request: Request) {
     return authStore.getUserBySessionToken(getSessionToken(request));
@@ -84,7 +74,10 @@ export function createWorkspaceInviteRouteHandlers({
           role: input.role,
           workspaceId,
         });
-        return deliverInvitation(user.id, workspaceId, created, 201);
+        return NextResponse.json(
+          { deliveryQueued: true, invite: created.invite },
+          { status: 201 },
+        );
       } catch (error) {
         return mapInviteError(error);
       }
@@ -96,7 +89,10 @@ export function createWorkspaceInviteRouteHandlers({
 
       try {
         const resent = await inviteStore.resendInvite(user.id, workspaceId, inviteId);
-        return deliverInvitation(user.id, workspaceId, resent, 200);
+        return NextResponse.json(
+          { deliveryQueued: true, invite: resent.invite },
+          { status: 202 },
+        );
       } catch (error) {
         return mapInviteError(error);
       }
@@ -115,50 +111,6 @@ export function createWorkspaceInviteRouteHandlers({
     },
   };
 
-  async function deliverInvitation(
-    actorUserId: string,
-    workspaceId: string,
-    pendingDelivery: PendingInviteDelivery,
-    status: number,
-  ) {
-    try {
-      await mailer.send({
-        email: pendingDelivery.invite.email,
-        inviterDisplayName: pendingDelivery.invite.invitedBy.displayName,
-        messageId: `<invite-${pendingDelivery.invite.id}@${new URL(appUrl).hostname}>`,
-        role: pendingDelivery.invite.role,
-        url: invitationUrl(appUrl, pendingDelivery.rawToken),
-        workspaceName: pendingDelivery.workspaceName,
-      });
-    } catch {
-      const invite = await inviteStore.markDeliveryResult(
-        actorUserId,
-        workspaceId,
-        pendingDelivery.invite.id,
-        pendingDelivery.rawToken,
-        "failed",
-      );
-      return NextResponse.json({
-        deliveryWarning: {
-          code: "invite_delivery_failed",
-          error: "Invitation email could not be delivered",
-        },
-        invite: invite ?? pendingDelivery.invite,
-      }, { status });
-    }
-
-    const invite = await inviteStore.markDeliveryResult(
-      actorUserId,
-      workspaceId,
-      pendingDelivery.invite.id,
-      pendingDelivery.rawToken,
-      "sent",
-    );
-    return NextResponse.json({
-      deliveryWarning: null,
-      invite: invite ?? pendingDelivery.invite,
-    }, { status });
-  }
 }
 
 async function parseCreateInput(
@@ -217,8 +169,4 @@ function mapInviteError(error: unknown) {
   const response = workspaceErrorResponse(error);
   if (response) return response;
   throw error;
-}
-
-function invitationUrl(appUrl: string, rawToken: string) {
-  return `${appUrl.replace(/\/+$/, "")}/invitations/accept#token=${encodeURIComponent(rawToken)}`;
 }

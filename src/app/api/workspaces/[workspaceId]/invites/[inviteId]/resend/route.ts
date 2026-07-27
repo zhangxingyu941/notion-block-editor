@@ -15,14 +15,11 @@ export async function POST(request: Request, context: WorkspaceInviteResendRoute
 }
 
 function createHandlers() {
-  const { authStore, workspaceInviteLimiter, workspaceInviteMailer, workspaceInviteStore } =
-    createPostgresServices();
+  const { authStore, workspaceInviteLimiter, workspaceInviteStore } = createPostgresServices();
   return createWorkspaceInviteRouteHandlers({
-    appUrl: process.env.APP_URL?.trim() || "http://localhost:3000",
     authStore,
     inviteStore: workspaceInviteStore,
     limiter: workspaceInviteLimiter,
-    mailer: workspaceInviteMailer,
   });
 }
 

@@ -89,7 +89,7 @@ export function WorkspaceInvitesTab({ workspaceId }: WorkspaceInvitesTabProps) {
 
   const reportMutation = (response: WorkspaceInviteMutationResponse, successMessage: string) => {
     replaceInvite(response.invite);
-    setMessage(response.deliveryWarning?.error ?? successMessage);
+    setMessage(successMessage);
   };
 
   const createInvite = async (nextEmail: string, nextRole: WorkspaceInviteRole) => {

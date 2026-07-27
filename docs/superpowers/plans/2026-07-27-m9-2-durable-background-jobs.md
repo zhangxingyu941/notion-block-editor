@@ -1307,7 +1307,7 @@ git commit -m "feat: deliver invitation jobs safely"
 - Modify: src/app/api/workspaces/[workspaceId]/invites/[inviteId]/resend/route.ts
 - Modify: src/features/editor/persistence/workspaceInviteRepository.test.ts
 
-- [ ] **Step 1: 把路由测试改为期望立即入队响应**
+- [x] **Step 1: 把路由测试改为期望立即入队响应**
 
 删除同步 mailer 测试替身和 delivery warning 用例，新增：
 
@@ -1346,7 +1346,7 @@ it("returns 202 when a resend is queued", async () => {
 });
 ~~~
 
-- [ ] **Step 2: 运行测试确认 RED**
+- [x] **Step 2: 运行测试确认 RED**
 
 Run:
 
@@ -1356,7 +1356,7 @@ pnpm test --run src/app/api/workspaces/[workspaceId]/invites/route.test.ts src/f
 
 Expected: FAIL，响应仍使用 deliveryWarning 且重发为 200。
 
-- [ ] **Step 3: 修改共享类型和 handler**
+- [x] **Step 3: 修改共享类型和 handler**
 
 ~~~ts
 export interface WorkspaceInviteMutationResponse {
@@ -1378,7 +1378,7 @@ resend 直接返回相同结构，status 202。删除 deliverInvitation 和 invi
 
 三个 route 文件只从 createPostgresServices 取 authStore、workspaceInviteLimiter、workspaceInviteStore。
 
-- [ ] **Step 4: 更新 repository 契约测试**
+- [x] **Step 4: 更新 repository 契约测试**
 
 测试 mutation 使用：
 
@@ -1391,7 +1391,7 @@ const mutation: WorkspaceInviteMutationResponse = {
 
 保留路径和请求 body 的精确断言。
 
-- [ ] **Step 5: 运行测试确认 GREEN**
+- [x] **Step 5: 运行测试确认 GREEN**
 
 Run:
 
@@ -1402,7 +1402,7 @@ pnpm exec tsc --noEmit
 
 Expected: PASS。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ~~~powershell
 git add src/shared/workspaceInvites.ts src/app/api/workspaces/[workspaceId]/invites/handlers.ts src/app/api/workspaces/[workspaceId]/invites/route.test.ts src/app/api/workspaces/[workspaceId]/invites/route.ts src/app/api/workspaces/[workspaceId]/invites/[inviteId]/route.ts src/app/api/workspaces/[workspaceId]/invites/[inviteId]/resend/route.ts src/features/editor/persistence/workspaceInviteRepository.test.ts

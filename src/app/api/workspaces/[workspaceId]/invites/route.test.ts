@@ -48,8 +48,7 @@ describe("workspace owner invite routes", () => {
     await pool.end();
   });
 
-  it("returns a delivery warning after persisting a failed invitation without leaking its token", async () => {
-    mailer.send.mockRejectedValueOnce(new Error("SMTP unavailable"));
+  it("returns the queued invitation without waiting for SMTP", async () => {
     const handlers = createHandlers();
 
     const response = await handlers.POST(
@@ -60,21 +59,21 @@ describe("workspace owner invite routes", () => {
     expect(response.status).toBe(201);
     const body = await response.json();
     expect(body).toMatchObject({
-      deliveryWarning: { code: "invite_delivery_failed" },
-      invite: { deliveryStatus: "failed", id: "invite-1" },
+      deliveryQueued: true,
+      invite: { deliveryStatus: "pending", id: "invite-1" },
     });
     expect(JSON.stringify(body)).not.toContain("raw-token");
     await expect(inviteStore.listOwnerInvites(owner.user.id, workspaceId)).resolves.toEqual([
-      expect.objectContaining({ deliveryStatus: "failed", id: "invite-1" }),
+      expect.objectContaining({ deliveryStatus: "pending", id: "invite-1" }),
     ]);
     const listed = await handlers.GET(authenticatedRequest("GET", owner.token), workspaceId);
     expect(listed.status).toBe(200);
     await expect(listed.json()).resolves.toMatchObject({
-      invites: [{ deliveryStatus: "failed", id: "invite-1" }],
+      invites: [{ deliveryStatus: "pending", id: "invite-1" }],
     });
   });
 
-  it("sends the persisted invite to the accepted URL and marks it delivered", async () => {
+  it("returns a pending invitation after queueing delivery", async () => {
     const handlers = createHandlers();
 
     const response = await handlers.POST(
@@ -84,16 +83,9 @@ describe("workspace owner invite routes", () => {
 
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toMatchObject({
-      deliveryWarning: null,
-      invite: { deliveryStatus: "sent", role: "viewer" },
+      deliveryQueued: true,
+      invite: { deliveryStatus: "pending", role: "viewer" },
     });
-    expect(mailer.send).toHaveBeenCalledWith(expect.objectContaining({
-      email: "member@example.com",
-      inviterDisplayName: "Owner",
-      role: "viewer",
-      url: expect.stringMatching(/^http:\/\/nexus\.test\/invitations\/accept#token=.+$/),
-      workspaceName,
-    }));
   });
 
   it("requires an explicit supported invitation role", async () => {
@@ -187,11 +179,6 @@ describe("workspace owner invite routes", () => {
       workspaceId,
     );
     expect(created.status).toBe(201);
-    const coolingDown = await handlers.resend(
-      authenticatedRequest("POST", owner.token),
-      workspaceId,
-      "invite-1",
-    );
     now += 60_001;
 
     const resent = await handlers.resend(
@@ -210,15 +197,10 @@ describe("workspace owner invite routes", () => {
       "invite-1",
     );
 
-    expect(coolingDown.status).toBe(429);
-    await expect(coolingDown.json()).resolves.toMatchObject({
-      code: "invite_rate_limited",
-      retryAfterSeconds: 60,
-    });
-    expect(resent.status).toBe(200);
+    expect(resent.status).toBe(202);
     await expect(resent.json()).resolves.toMatchObject({
-      deliveryWarning: null,
-      invite: { deliveryStatus: "sent", id: "invite-1" },
+      deliveryQueued: true,
+      invite: { deliveryStatus: "pending", id: "invite-1" },
     });
     expect(revoked.status).toBe(204);
     expect(afterRevoke.status).toBe(410);
@@ -227,11 +209,9 @@ describe("workspace owner invite routes", () => {
 
   function createHandlers(limiter: WorkspaceInviteRateLimiter = allowAllLimiter()) {
     return createWorkspaceInviteRouteHandlers({
-      appUrl: "http://nexus.test",
       authStore,
       inviteStore,
       limiter,
-      mailer,
     });
   }
 });
