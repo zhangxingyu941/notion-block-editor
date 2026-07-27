@@ -316,7 +316,7 @@ git commit -m "feat: encrypt sensitive background job payloads"
 - Create: src/server/backgroundJobQueue.test.ts
 - Create: src/server/backgroundJobQueue.postgres.test.ts
 
-- [ ] **Step 1: 写重试时间和脱敏摘要失败测试**
+- [x] **Step 1: 写重试时间和脱敏摘要失败测试**
 
 ~~~ts
 import { describe, expect, it } from "vitest";
@@ -340,7 +340,7 @@ it("stores only a fixed code and bounded generic summary", () => {
 });
 ~~~
 
-- [ ] **Step 2: 写真实 PostgreSQL 队列失败测试**
+- [x] **Step 2: 写真实 PostgreSQL 队列失败测试**
 
 在 backgroundJobQueue.postgres.test.ts 使用 createPostgresIntegrationContext，覆盖：
 
@@ -523,7 +523,7 @@ await pool.query(
 );
 ~~~
 
-- [ ] **Step 3: 运行测试确认 RED**
+- [x] **Step 3: 运行测试确认 RED**
 
 Run:
 
@@ -535,7 +535,7 @@ pnpm test:postgres --run src/server/backgroundJobQueue.postgres.test.ts
 
 Expected: FAIL，队列模块不存在。
 
-- [ ] **Step 4: 实现公共类型和入队/领取**
+- [x] **Step 4: 实现公共类型和入队/领取**
 
 backgroundJobQueue.ts 导出：
 
@@ -651,7 +651,7 @@ export function sanitizeBackgroundJobError(_error: unknown) {
 - 重试清空锁字段并按 backgroundJobRetryDelay(attempts) 设置 available_at。
 - cleanup 每次最多删除 100 条；成功/取消 7 天，失败 30 天。
 
-- [ ] **Step 5: 运行队列测试确认 GREEN**
+- [x] **Step 5: 运行队列测试确认 GREEN**
 
 Run:
 
@@ -664,7 +664,7 @@ pnpm exec tsc --noEmit
 
 Expected: PASS。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ~~~powershell
 git add src/server/backgroundJobQueue.ts src/server/backgroundJobQueue.test.ts src/server/backgroundJobQueue.postgres.test.ts
