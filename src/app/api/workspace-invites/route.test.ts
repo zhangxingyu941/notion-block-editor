@@ -20,6 +20,7 @@ describe("workspace invite recipient routes", () => {
   let pool: Pool;
   let recipient: Awaited<ReturnType<PostgresAuthStore["createSession"]>>;
   let tokenService: WorkspaceInviteTokenService;
+  let queuedRawToken: string;
   let workspaceId: string;
 
   beforeEach(async () => {
@@ -29,8 +30,14 @@ describe("workspace invite recipient routes", () => {
     const workspaceStore = new PostgresWorkspaceStore(pool, { now: () => now });
     authStore = new PostgresAuthStore(pool, workspaceStore, { now: () => now });
     tokenService = new WorkspaceInviteTokenService(INVITE_SECRET, () => now);
+    queuedRawToken = "";
     inviteStore = new PostgresWorkspaceInviteStore(pool, {
-      deliveryJobs: { enqueue: async () => ({}) as never },
+      deliveryJobs: {
+        enqueue: async (_client, input) => {
+          queuedRawToken = input.rawToken;
+          return {} as never;
+        },
+      },
       idFactory: () => "invite-1",
       now: () => now,
       tokenService,
@@ -246,13 +253,14 @@ describe("workspace invite recipient routes", () => {
     });
   }
 
-  function createInvite() {
-    return inviteStore.createInvite({
+  async function createInvite() {
+    const created = await inviteStore.createInvite({
       actorUserId: owner.user.id,
       email: recipient.user.email,
       role: "editor",
       workspaceId,
     });
+    return { ...created, rawToken: queuedRawToken };
   }
 });
 

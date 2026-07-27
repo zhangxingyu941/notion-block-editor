@@ -10,11 +10,13 @@ describe("PostgresWorkspaceInviteStore", () => {
   let now: number;
   let auditEventSequence: number;
   let pool: Pool;
+  let queuedRawTokens: Map<string, string[]>;
   let store: PostgresWorkspaceInviteStore;
 
   beforeEach(async () => {
     now = 1_000;
     auditEventSequence = 0;
+    queuedRawTokens = new Map();
     pool = createPgMemPool();
     await migrateDatabase(pool);
     await seedUser(pool, "owner-1", "owner@example.com", "Owner");
@@ -22,7 +24,14 @@ describe("PostgresWorkspaceInviteStore", () => {
     await seedWorkspace(pool, "workspace-1", "Product", "owner-1");
     store = new PostgresWorkspaceInviteStore(pool, {
       auditEventIdFactory: () => `audit-${++auditEventSequence}`,
-      deliveryJobs: { enqueue: async () => ({}) as never },
+      deliveryJobs: {
+        enqueue: async (_client, input) => {
+          const tokens = queuedRawTokens.get(input.inviteId) ?? [];
+          tokens.push(input.rawToken);
+          queuedRawTokens.set(input.inviteId, tokens);
+          return {} as never;
+        },
+      },
       idFactory: () => "invite-1",
       now: () => now,
       tokenService: new WorkspaceInviteTokenService(
@@ -53,7 +62,6 @@ describe("PostgresWorkspaceInviteStore", () => {
       status: "pending",
       workspaceId: "workspace-1",
     });
-    expect(created.rawToken).not.toBe("");
     await expect(store.createInvite({
       actorUserId: "owner-1",
       email: "member@example.com",
@@ -78,6 +86,36 @@ describe("PostgresWorkspaceInviteStore", () => {
       { event_type: "workspace_invite_created", metadata: { role: "editor" } },
       { event_type: "workspace_invite_expired", metadata: { status: "expired" } },
     ]);
+  });
+
+  it("enqueues a raw token without returning it from invitation creation", async () => {
+    const enqueue = vi.fn(async () => ({}) as never);
+    const isolatedStore = new PostgresWorkspaceInviteStore(pool, {
+      auditEventIdFactory: () => `audit-${++auditEventSequence}`,
+      deliveryJobs: { enqueue },
+      idFactory: () => "invite-raw-token-contract",
+      now: () => now,
+      tokenService: new WorkspaceInviteTokenService(
+        "test-workspace-invite-secret-at-least-32-bytes",
+        () => now,
+      ),
+    });
+
+    const created = await isolatedStore.createInvite({
+      actorUserId: "owner-1",
+      email: "recipient@example.com",
+      role: "viewer",
+      workspaceId: "workspace-1",
+    });
+
+    expect(created).not.toHaveProperty("rawToken");
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        inviteId: "invite-raw-token-contract",
+        rawToken: expect.any(String),
+      }),
+    );
   });
 
   it("propagates a transactional enqueue failure", async () => {
@@ -185,11 +223,13 @@ describe("PostgresWorkspaceInviteStore", () => {
       workspaceId: "workspace-1",
     });
     const originalTokenHash = await inviteTokenHash(pool, created.invite.id);
+    const createdRawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
     now += 61_000;
     const resent = await store.resendInvite("owner-1", "workspace-1", created.invite.id);
+    const resentRawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
-    expect(resent.rawToken).not.toBe(created.rawToken);
+    expect(resentRawToken).not.toBe(createdRawToken);
     expect(resent.invite).toMatchObject({
       deliveryStatus: "pending",
       expiresAt: now + 24 * 60 * 60_000,
@@ -198,7 +238,7 @@ describe("PostgresWorkspaceInviteStore", () => {
       updatedAt: now,
     });
     await expect(inviteTokenHash(pool, created.invite.id)).resolves.not.toBe(originalTokenHash);
-    await expect(inviteTokenCount(pool, created.rawToken)).resolves.toBe(0);
+    await expect(inviteTokenCount(pool, createdRawToken)).resolves.toBe(0);
     await expect(inviteDeliveryAttemptAt(pool, created.invite.id)).resolves.toBe(now);
     await expect(pool.query(
       `SELECT event_type, metadata
@@ -225,8 +265,9 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "editor",
       workspaceId: "workspace-1",
     });
+    const createdRawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
-    await expect(store.resolveRawToken(created.rawToken)).resolves.toEqual({
+    await expect(store.resolveRawToken(createdRawToken)).resolves.toEqual({
       expiresAt: created.invite.expiresAt,
       id: created.invite.id,
       invitedBy: { displayName: "Owner", id: "owner-1" },
@@ -238,10 +279,11 @@ describe("PostgresWorkspaceInviteStore", () => {
 
     now += 61_000;
     const resent = await store.resendInvite("owner-1", "workspace-1", created.invite.id);
+    const resentRawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
-    await expect(store.resolveRawToken(created.rawToken))
+    await expect(store.resolveRawToken(createdRawToken))
       .rejects.toMatchObject({ code: "invite_not_found" });
-    await expect(store.resolveRawToken(resent.rawToken)).resolves.toMatchObject({
+    await expect(store.resolveRawToken(resentRawToken)).resolves.toMatchObject({
       id: created.invite.id,
       workspaceName: "Product",
     });
@@ -254,12 +296,13 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "viewer",
       workspaceId: "workspace-1",
     });
+    const rawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
     await expect(store.markDeliveryResult(
       "owner-1",
       "workspace-1",
       created.invite.id,
-      created.rawToken,
+      rawToken,
       "sent",
     )).resolves.toMatchObject({
       deliveryStatus: "sent",
@@ -275,7 +318,7 @@ describe("PostgresWorkspaceInviteStore", () => {
       "owner-1",
       "workspace-1",
       created.invite.id,
-      created.rawToken,
+      rawToken,
       "failed",
     )).resolves.toMatchObject({
       deliveryStatus: "failed",
@@ -292,15 +335,17 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "viewer",
       workspaceId: "workspace-1",
     });
+    const createdRawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
     now += 61_000;
     const resent = await store.resendInvite("owner-1", "workspace-1", created.invite.id);
+    const resentRawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
 
     await expect(store.markDeliveryResult(
       "owner-1",
       "workspace-1",
       created.invite.id,
-      created.rawToken,
+      createdRawToken,
       "sent",
     )).resolves.toBeNull();
     await expect(pool.query(
@@ -321,7 +366,7 @@ describe("PostgresWorkspaceInviteStore", () => {
       "owner-1",
       "workspace-1",
       created.invite.id,
-      resent.rawToken,
+      resentRawToken,
       "sent",
     )).resolves.toMatchObject({ deliveryStatus: "sent", lastSentAt: now });
   });
@@ -333,9 +378,10 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "viewer",
       workspaceId: "workspace-1",
     });
+    const rawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
     now = created.invite.expiresAt;
 
-    await expect(store.resolveRawToken(created.rawToken))
+    await expect(store.resolveRawToken(rawToken))
       .rejects.toMatchObject({ code: "invite_expired" });
     await expect(pool.query(
       "SELECT status FROM workspace_invites WHERE id = $1",
@@ -350,6 +396,7 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "viewer",
       workspaceId: "workspace-1",
     });
+    const rawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
     const terminalStates = [
       ["accepted", "invite_already_accepted"],
       ["declined", "invite_declined"],
@@ -362,7 +409,7 @@ describe("PostgresWorkspaceInviteStore", () => {
         [status, created.invite.id],
       );
 
-      await expect(store.resolveRawToken(created.rawToken))
+      await expect(store.resolveRawToken(rawToken))
         .rejects.toMatchObject({ code });
     }
   });
@@ -513,12 +560,13 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "editor",
       workspaceId: "workspace-1",
     });
+    const rawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
     const tokenService = new WorkspaceInviteTokenService(
       "test-workspace-invite-secret-at-least-32-bytes",
     );
     const context = {
       inviteId: created.invite.id,
-      tokenHash: tokenService.hashRawToken(created.rawToken),
+      tokenHash: tokenService.hashRawToken(rawToken),
       userEmail: "member@example.com",
       userId: "member-1",
     };
@@ -662,6 +710,7 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "viewer",
       workspaceId: "workspace-1",
     });
+    const rawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
     const recipient = {
       inviteId: created.invite.id,
       tokenHash: null,
@@ -682,6 +731,7 @@ describe("PostgresWorkspaceInviteStore", () => {
       role: "viewer",
       workspaceId: "workspace-1",
     });
+    const rawToken = latestQueuedRawToken(queuedRawTokens, created.invite.id);
     const recipient = {
       inviteId: created.invite.id,
       tokenHash: null,
@@ -702,10 +752,10 @@ describe("PostgresWorkspaceInviteStore", () => {
       "owner-1",
       "workspace-1",
       created.invite.id,
-      created.rawToken,
+      rawToken,
       "sent",
     )).rejects.toMatchObject({ code: "workspace_deleted" });
-    await expect(store.resolveRawToken(created.rawToken))
+    await expect(store.resolveRawToken(rawToken))
       .rejects.toMatchObject({ code: "workspace_not_found" });
     await expect(store.resolveInviteContext(recipient))
       .rejects.toMatchObject({ code: "workspace_not_found" });
@@ -756,6 +806,15 @@ async function inviteDeliveryAttemptAt(pool: Pool, inviteId: string) {
     [inviteId],
   );
   return Number(result.rows[0]?.last_delivery_attempt_at);
+}
+
+function latestQueuedRawToken(
+  tokensByInviteId: Map<string, string[]>,
+  inviteId: string,
+) {
+  const token = tokensByInviteId.get(inviteId)?.at(-1);
+  if (!token) throw new Error(`Missing queued raw token for ${inviteId}`);
+  return token;
 }
 
 async function inviteTokenCount(pool: Pool, rawToken: string) {

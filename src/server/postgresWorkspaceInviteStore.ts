@@ -66,8 +66,6 @@ export class PostgresWorkspaceInviteStore {
     role: WorkspaceInviteRole;
   }): Promise<{
     invite: WorkspaceInviteSummary;
-    rawToken: string;
-    workspaceName: string;
   }> {
     const email = normalizeEmail(input.email);
     const role = validateRole(input.role);
@@ -154,8 +152,6 @@ export class PostgresWorkspaceInviteStore {
           updatedAt: now,
           workspaceId: workspace.id,
         },
-        rawToken,
-        workspaceName: workspace.name,
       };
     } catch (error) {
       await client.query("ROLLBACK");
@@ -171,8 +167,6 @@ export class PostgresWorkspaceInviteStore {
     inviteId: string,
   ): Promise<{
     invite: WorkspaceInviteSummary;
-    rawToken: string;
-    workspaceName: string;
   }> {
     const rawToken = this.tokenService.createRawToken();
     const tokenHash = this.tokenService.hashRawToken(rawToken);
@@ -229,8 +223,6 @@ export class PostgresWorkspaceInviteStore {
             token_hash: tokenHash,
             updated_at: now,
           }),
-          rawToken,
-          workspaceName: workspace.name,
         };
       },
     );
