@@ -204,7 +204,7 @@ git commit -m "feat: add durable background job schema"
 - Create: src/server/backgroundJobPayloadCipher.ts
 - Create: src/server/backgroundJobPayloadCipher.test.ts
 
-- [ ] **Step 1: 写编解码失败测试**
+- [x] **Step 1: 写编解码失败测试**
 
 ~~~ts
 import { describe, expect, it } from "vitest";
@@ -241,7 +241,7 @@ describe("BackgroundJobPayloadCipher", () => {
 });
 ~~~
 
-- [ ] **Step 2: 运行测试确认 RED**
+- [x] **Step 2: 运行测试确认 RED**
 
 Run:
 
@@ -251,7 +251,7 @@ pnpm test --run src/server/backgroundJobPayloadCipher.test.ts
 
 Expected: FAIL，模块不存在。
 
-- [ ] **Step 3: 实现 v1 AES-256-GCM 信封**
+- [x] **Step 3: 实现 v1 AES-256-GCM 信封**
 
 实现并导出以下公共契约：
 
@@ -290,7 +290,7 @@ export class BackgroundJobPayloadCipher {
 - 解密前严格校验 v、字符串字段和解码长度。
 - 所有认证、格式和解密错误统一抛出 Error("invalid_background_job_payload")。
 
-- [ ] **Step 4: 运行测试确认 GREEN**
+- [x] **Step 4: 运行测试确认 GREEN**
 
 Run:
 
@@ -301,7 +301,7 @@ pnpm exec tsc --noEmit
 
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ~~~powershell
 git add src/server/backgroundJobPayloadCipher.ts src/server/backgroundJobPayloadCipher.test.ts
