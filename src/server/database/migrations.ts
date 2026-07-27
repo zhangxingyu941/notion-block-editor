@@ -117,6 +117,8 @@ const EDITOR_BLOCK_TYPES_MIGRATION_ID = "2026-07-23-editor-block-types";
 const MARKDOWN_BLOCK_TYPES_MIGRATION_ID = "2026-07-24-markdown-block-types";
 const INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID =
   "2026-07-24-incremental-document-saves";
+const DURABLE_BACKGROUND_JOBS_MIGRATION_ID =
+  "2026-07-27-durable-background-jobs";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -438,6 +440,47 @@ const INCREMENTAL_DOCUMENT_SAVES_SCHEMA = [
       ON DELETE CASCADE
   )`,
   "CREATE INDEX document_write_requests_created_idx ON document_write_requests(workspace_id, created_at)",
+];
+
+const DURABLE_BACKGROUND_JOBS_SCHEMA = [
+  "CREATE TABLE background_jobs ("
+    + "id TEXT PRIMARY KEY,"
+    + "type TEXT NOT NULL,"
+    + "payload JSONB NOT NULL,"
+    + "dedupe_key TEXT NOT NULL UNIQUE,"
+    + "status TEXT NOT NULL CHECK "
+      + "(status IN ('pending','running','succeeded','failed','cancelled')),"
+    + "attempts INTEGER NOT NULL CHECK (attempts >= 0),"
+    + "max_attempts INTEGER NOT NULL CHECK "
+      + "(max_attempts > 0 AND attempts <= max_attempts),"
+    + "available_at BIGINT NOT NULL,"
+    + "locked_by TEXT,"
+    + "lease_expires_at BIGINT,"
+    + "last_error_code TEXT,"
+    + "last_error_summary TEXT,"
+    + "created_at BIGINT NOT NULL,"
+    + "updated_at BIGINT NOT NULL,"
+    + "completed_at BIGINT,"
+    + "CONSTRAINT background_jobs_lifecycle_check CHECK ("
+      + "(status = 'pending' AND locked_by IS NULL "
+        + "AND lease_expires_at IS NULL AND completed_at IS NULL)"
+      + " OR "
+      + "(status = 'running' AND locked_by IS NOT NULL "
+        + "AND lease_expires_at IS NOT NULL AND completed_at IS NULL)"
+      + " OR "
+      + "(status IN ('succeeded','failed','cancelled') "
+        + "AND locked_by IS NULL AND lease_expires_at IS NULL "
+        + "AND completed_at IS NOT NULL)"
+    + "))",
+  "CREATE INDEX background_jobs_pending_idx "
+    + "ON background_jobs(available_at,created_at,id) "
+    + "WHERE status = 'pending'",
+  "CREATE INDEX background_jobs_running_lease_idx "
+    + "ON background_jobs(lease_expires_at) "
+    + "WHERE status = 'running'",
+  "CREATE INDEX background_jobs_completed_idx "
+    + "ON background_jobs(completed_at) "
+    + "WHERE status IN ('succeeded','failed','cancelled')",
 ];
 
 async function migrateDocumentPermissions(client: PoolClient) {
@@ -841,6 +884,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const durableBackgroundJobsResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [DURABLE_BACKGROUND_JOBS_MIGRATION_ID],
+    );
+
+    if (durableBackgroundJobsResult.rows.length === 0) {
+      for (const statement of DURABLE_BACKGROUND_JOBS_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [DURABLE_BACKGROUND_JOBS_MIGRATION_ID, Date.now()],
       );
     }
 

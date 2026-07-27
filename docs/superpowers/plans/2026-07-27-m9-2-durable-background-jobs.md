@@ -65,7 +65,7 @@
 - Modify: src/server/database/migrations.ts
 - Modify: src/server/database/migrations.test.ts
 
-- [ ] **Step 1: 写迁移失败测试**
+- [x] **Step 1: 写迁移失败测试**
 
 在 migrations.test.ts 增加以下测试。测试先要求迁移记录、字段、幂等键和运行状态约束存在：
 
@@ -118,7 +118,7 @@ it("creates durable background jobs idempotently with lifecycle constraints", as
 });
 ~~~
 
-- [ ] **Step 2: 运行测试确认 RED**
+- [x] **Step 2: 运行测试确认 RED**
 
 Run:
 
@@ -128,7 +128,7 @@ pnpm test --run src/server/database/migrations.test.ts
 
 Expected: FAIL，background_jobs 不存在。
 
-- [ ] **Step 3: 添加迁移常量和结构**
+- [x] **Step 3: 添加迁移常量和结构**
 
 在 migrations.ts 增加：
 
@@ -180,7 +180,7 @@ const DURABLE_BACKGROUND_JOBS_SCHEMA = [
 
 在 migrateDatabase 的增量保存迁移之后，按现有模式查询 migration ID、执行数组并记录 applied_at。
 
-- [ ] **Step 4: 运行迁移测试确认 GREEN**
+- [x] **Step 4: 运行迁移测试确认 GREEN**
 
 Run:
 
@@ -190,7 +190,7 @@ pnpm test --run src/server/database/migrations.test.ts
 
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ~~~powershell
 git add src/server/database/migrations.ts src/server/database/migrations.test.ts

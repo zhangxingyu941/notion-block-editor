@@ -364,6 +364,53 @@ describe("authentication database migration", () => {
     expect(Number(migration.rows[0].count)).toBe(1);
   });
 
+  it("creates durable background jobs idempotently with lifecycle constraints", async () => {
+    await migrateDatabase(pool);
+    await migrateDatabase(pool);
+
+    expect(await columnNames(pool, "background_jobs")).toEqual([
+      "id",
+      "type",
+      "payload",
+      "dedupe_key",
+      "status",
+      "attempts",
+      "max_attempts",
+      "available_at",
+      "locked_by",
+      "lease_expires_at",
+      "last_error_code",
+      "last_error_summary",
+      "created_at",
+      "updated_at",
+      "completed_at",
+    ]);
+
+    const migration = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM schema_migrations WHERE id = $1",
+      ["2026-07-27-durable-background-jobs"],
+    );
+    expect(Number(migration.rows[0].count)).toBe(1);
+
+    await pool.query(
+      "INSERT INTO background_jobs "
+        + "(id, type, payload, dedupe_key, status, attempts, max_attempts, "
+        + "available_at, created_at, updated_at) "
+        + "VALUES ($1, $2, $3, $4, 'pending', 0, 5, 1000, 1000, 1000)",
+      ["job-1", "test", {}, "dedupe-1"],
+    );
+    await expect(pool.query(
+      "INSERT INTO background_jobs "
+        + "(id, type, payload, dedupe_key, status, attempts, max_attempts, "
+        + "available_at, created_at, updated_at) "
+        + "VALUES ($1, $2, $3, $4, 'pending', 0, 5, 1000, 1000, 1000)",
+      ["job-2", "test", {}, "dedupe-1"],
+    )).rejects.toThrow();
+    await expect(pool.query(
+      "UPDATE background_jobs SET status = 'running' WHERE id = 'job-1'",
+    )).rejects.toThrow();
+  });
+
   it("enforces provider account uniqueness", async () => {
     await migrateDatabase(pool);
     await pool.query(
