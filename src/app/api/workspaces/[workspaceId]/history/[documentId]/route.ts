@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createPostgresServices } from "@/server/applicationServices";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
+import { withApiObservability } from "@/server/httpObservability";
 import { createDocumentHistoryRouteHandlers } from "./handlers";
 
 interface DocumentHistoryRouteContext {
@@ -11,7 +12,10 @@ function unavailableResponse() {
   return NextResponse.json({ error: "历史版本需要启用 PostgreSQL 模式" }, { status: 503 });
 }
 
-export async function GET(request: Request, context: DocumentHistoryRouteContext) {
+export const GET = withApiObservability("/api/workspaces/[workspaceId]/history/[documentId]", async (
+  request: Request,
+  context: DocumentHistoryRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return unavailableResponse();
   const { documentId, workspaceId } = await context.params;
   const services = createPostgresServices();
@@ -24,9 +28,12 @@ export async function GET(request: Request, context: DocumentHistoryRouteContext
     workspaceId,
     documentId,
   );
-}
+});
 
-export async function POST(request: Request, context: DocumentHistoryRouteContext) {
+export const POST = withApiObservability("/api/workspaces/[workspaceId]/history/[documentId]", async (
+  request: Request,
+  context: DocumentHistoryRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return unavailableResponse();
   const { documentId, workspaceId } = await context.params;
   const services = createPostgresServices();
@@ -39,4 +46,4 @@ export async function POST(request: Request, context: DocumentHistoryRouteContex
     workspaceId,
     documentId,
   );
-}
+});

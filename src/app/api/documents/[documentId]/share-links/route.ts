@@ -1,5 +1,6 @@
 import { createPostgresServices } from "../../../../../server/applicationServices";
 import { hasDatabaseConfiguration } from "../../../../../server/database/pool";
+import { withApiObservability } from "../../../../../server/httpObservability";
 import {
   createDocumentShareLinkHandlers,
   documentShareServiceUnavailableResponse,
@@ -17,20 +18,29 @@ function createHandlers() {
   });
 }
 
-export async function GET(request: Request, context: DocumentShareLinkRouteContext) {
+export const GET = withApiObservability("/api/documents/[documentId]/share-links", async (
+  request: Request,
+  context: DocumentShareLinkRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return documentShareServiceUnavailableResponse();
   const { documentId } = await context.params;
   return createHandlers().GET(request, documentId);
-}
+});
 
-export async function POST(request: Request, context: DocumentShareLinkRouteContext) {
+export const POST = withApiObservability("/api/documents/[documentId]/share-links", async (
+  request: Request,
+  context: DocumentShareLinkRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return documentShareServiceUnavailableResponse();
   const { documentId } = await context.params;
   return createHandlers().POST(request, documentId);
-}
+});
 
-export async function DELETE(request: Request, context: DocumentShareLinkRouteContext) {
+export const DELETE = withApiObservability("/api/documents/[documentId]/share-links", async (
+  request: Request,
+  context: DocumentShareLinkRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return documentShareServiceUnavailableResponse();
   const { documentId } = await context.params;
   return createHandlers().DELETE(request, documentId);
-}
+});

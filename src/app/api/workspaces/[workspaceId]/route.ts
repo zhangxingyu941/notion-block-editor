@@ -1,5 +1,6 @@
 import { createPostgresServices } from "../../../../server/applicationServices";
 import { hasDatabaseConfiguration } from "../../../../server/database/pool";
+import { withApiObservability } from "../../../../server/httpObservability";
 import {
   createWorkspaceRouteHandlers,
   workspaceServiceUnavailableResponse,
@@ -10,34 +11,46 @@ interface WorkspaceRouteContext {
   params: Promise<{ workspaceId: string }>;
 }
 
-export async function GET(request: Request, context: WorkspaceRouteContext) {
+export const GET = withApiObservability("/api/workspaces/[workspaceId]", async (
+  request: Request,
+  context: WorkspaceRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) {
     return workspaceServiceUnavailableResponse();
   }
 
   const { workspaceId } = await context.params;
   return createWorkspaceRouteHandlers(createPostgresServices()).load(request, workspaceId);
-}
+});
 
-export async function PATCH(request: Request, context: WorkspaceRouteContext) {
+export const PATCH = withApiObservability("/api/workspaces/[workspaceId]", async (
+  request: Request,
+  context: WorkspaceRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) {
     return workspaceServiceUnavailableResponse();
   }
 
   const { workspaceId } = await context.params;
   return createWorkspaceRouteHandlers(createPostgresServices()).rename(request, workspaceId);
-}
+});
 
-export async function PUT(request: Request, context: WorkspaceRouteContext) {
+export const PUT = withApiObservability("/api/workspaces/[workspaceId]", async (
+  request: Request,
+  context: WorkspaceRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) {
     return workspaceServiceUnavailableResponse();
   }
 
   const { workspaceId } = await context.params;
   return createWorkspaceRouteHandlers(createPostgresServices()).save(request, workspaceId);
-}
+});
 
-export async function DELETE(request: Request, context: WorkspaceRouteContext) {
+export const DELETE = withApiObservability("/api/workspaces/[workspaceId]", async (
+  request: Request,
+  context: WorkspaceRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) {
     return workspaceServiceUnavailableResponse();
   }
@@ -49,4 +62,4 @@ export async function DELETE(request: Request, context: WorkspaceRouteContext) {
     lifecycleStore: services.workspaceLifecycleStore,
     workspaceStore: services.workspaceStore,
   }).DELETE(request, workspaceId);
-}
+});

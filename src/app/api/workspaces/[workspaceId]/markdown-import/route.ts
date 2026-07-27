@@ -1,6 +1,7 @@
 import { documentServiceUnavailableResponse } from "@/app/api/documents/handlers";
 import { createPostgresServices } from "@/server/applicationServices";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
+import { withApiObservability } from "@/server/httpObservability";
 import { MarkdownDocumentTransferService } from "@/server/markdownDocumentTransferService";
 import { createMarkdownImportRouteHandlers } from "./markdownImportRouteHandlers";
 
@@ -8,7 +9,10 @@ interface MarkdownImportRouteContext {
   params: Promise<{ workspaceId: string }>;
 }
 
-export async function POST(request: Request, context: MarkdownImportRouteContext) {
+export const POST = withApiObservability("/api/workspaces/[workspaceId]/markdown-import", async (
+  request: Request,
+  context: MarkdownImportRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) return documentServiceUnavailableResponse();
   const { workspaceId } = await context.params;
   const services = createPostgresServices();
@@ -20,4 +24,4 @@ export async function POST(request: Request, context: MarkdownImportRouteContext
       objectStorage: services.objectStorage,
     }),
   }).POST(request, workspaceId);
-}
+});

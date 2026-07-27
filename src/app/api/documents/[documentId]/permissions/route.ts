@@ -1,5 +1,6 @@
 import { createPostgresServices } from "../../../../../server/applicationServices";
 import { hasDatabaseConfiguration } from "../../../../../server/database/pool";
+import { withApiObservability } from "../../../../../server/httpObservability";
 import {
   createDocumentRouteHandlers,
   documentServiceUnavailableResponse,
@@ -9,7 +10,10 @@ interface DocumentPermissionRouteContext {
   params: Promise<{ documentId: string }>;
 }
 
-export async function GET(request: Request, context: DocumentPermissionRouteContext) {
+export const GET = withApiObservability("/api/documents/[documentId]/permissions", async (
+  request: Request,
+  context: DocumentPermissionRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) {
     return documentServiceUnavailableResponse();
   }
@@ -20,9 +24,12 @@ export async function GET(request: Request, context: DocumentPermissionRouteCont
     authStore: services.authStore,
     documentStore: services.documentStore,
   }).GETPermissions(request, documentId);
-}
+});
 
-export async function PATCH(request: Request, context: DocumentPermissionRouteContext) {
+export const PATCH = withApiObservability("/api/documents/[documentId]/permissions", async (
+  request: Request,
+  context: DocumentPermissionRouteContext,
+) => {
   if (!hasDatabaseConfiguration()) {
     return documentServiceUnavailableResponse();
   }
@@ -33,4 +40,4 @@ export async function PATCH(request: Request, context: DocumentPermissionRouteCo
     authStore: services.authStore,
     documentStore: services.documentStore,
   }).PATCHPermissions(request, documentId);
-}
+});
