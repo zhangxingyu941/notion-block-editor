@@ -3785,3 +3785,31 @@ textarea:focus-visible {
   background-color: #faf5ff;
   color: #9333ea;
 }
+.icp-filing-footer {
+  position: fixed;
+  z-index: 200;
+  right: 0;
+  bottom: 12px;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.icp-filing-footer a {
+  padding: 4px 8px;
+  border-radius: 4px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  pointer-events: auto;
+  text-decoration: none;
+}
+
+.icp-filing-footer a:hover,
+.icp-filing-footer a:focus-visible {
+  color: var(--ink-strong);
+  text-decoration: underline;
+  outline: none;
+}
