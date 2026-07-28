@@ -22,6 +22,7 @@ cp .env.example .env
 POSTGRES_PASSWORD=<long-random-password>
 AUTH_HASH_SECRET=<at-least-32-random-bytes>
 AUTH_COOKIE_SECURE=true
+AUTH_TRUST_PROXY=true
 BACKGROUND_JOB_CONCURRENCY=4
 METRICS_TOKEN=<long-random-prometheus-bearer-token>
 GRAFANA_ADMIN_USER=admin

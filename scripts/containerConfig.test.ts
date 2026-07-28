@@ -45,6 +45,8 @@ describe("container configuration", () => {
     expect(services.web?.depends_on?.migrate?.condition).toBe("service_completed_successfully");
     expect(services.web?.environment?.METRICS_TOKEN)
       .toBe("${METRICS_TOKEN:?Set METRICS_TOKEN}");
+    expect(services.web?.environment?.AUTH_TRUST_PROXY)
+      .toBe("${AUTH_TRUST_PROXY:-false}");
     expect(services.worker?.build?.target).toBe("worker");
     expect(services.worker?.depends_on?.migrate?.condition).toBe("service_completed_successfully");
     expect(services.worker?.depends_on?.postgres?.condition).toBe("service_healthy");
