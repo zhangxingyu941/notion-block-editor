@@ -1,0 +1,121 @@
+{
+  "annotations": { "list": [] },
+  "description": "Nexus Web API 流量、延迟、错误、数据库连接池与对象存储明细。",
+  "editable": false,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [{ "asDropdown": false, "icon": "dashboard", "includeVars": false, "keepTime": true, "tags": ["operations"], "targetBlank": false, "title": "返回运营总览", "type": "dashboards" }],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(rate(nexus_http_requests_total[5m]))", "instant": true, "range": false, "refId": "A" }],
+      "title": "请求速率",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 0 },
+      "id": 2,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(rate(nexus_http_requests_total{status_class=\"5xx\"}[5m]))", "instant": true, "range": false, "refId": "A" }],
+      "title": "5xx 速率",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 0 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(nexus_http_request_duration_seconds_bucket[5m])))", "instant": true, "range": false, "refId": "A" }],
+      "title": "P95 延迟",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 0 },
+      "id": 4,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_http_requests_in_flight)", "instant": true, "range": false, "refId": "A" }],
+      "title": "处理中请求",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 0 },
+      "id": 5,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(up{job=\"nexus-web\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "抓取状态",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 0 },
+      "id": 6,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(process_resident_memory_bytes{job=\"nexus-web\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "常驻内存",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
+      "id": 7,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (route, status_class) (rate(nexus_http_requests_total[5m]))", "legendFormat": "{{route}} · {{status_class}}", "range": true, "refId": "A" }],
+      "title": "各路由请求速率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
+      "id": 8,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le, route) (rate(nexus_http_request_duration_seconds_bucket[5m])))", "legendFormat": "{{route}}", "range": true, "refId": "A" }],
+      "title": "各路由 P95 延迟",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "id": 9,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (state) (nexus_database_pool_connections)", "legendFormat": "{{state}}", "range": true, "refId": "A" }],
+      "title": "PostgreSQL 连接池",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "id": 10,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (operation, result) (rate(nexus_object_storage_operations_total[5m]))", "legendFormat": "{{operation}} · {{result}}", "range": true, "refId": "A" }],
+      "title": "对象存储操作",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["nexus", "nexus-detail", "web"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Nexus / Web 明细",
+  "uid": "nexus-web",
+  "version": 1,
+  "weekStart": ""
+}

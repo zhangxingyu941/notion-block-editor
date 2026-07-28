@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: nexus-web
+    metrics_path: /api/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/nexus-metrics-token
+    static_configs:
+      - targets: ["web:3000"]
+
+  - job_name: nexus-worker
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/nexus-metrics-token
+    static_configs:
+      - targets: ["worker:9464"]
+
+  - job_name: nexus-collaboration
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /tmp/nexus-metrics-token
+    static_configs:
+      - targets: ["collaboration:9465"]

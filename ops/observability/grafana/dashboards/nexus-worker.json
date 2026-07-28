@@ -1,0 +1,121 @@
+{
+  "annotations": { "list": [] },
+  "description": "Nexus 后台任务积压、执行中任务、处理结果与 Worker 运行状态。",
+  "editable": false,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [{ "asDropdown": false, "icon": "dashboard", "includeVars": false, "keepTime": true, "tags": ["operations"], "targetBlank": false, "title": "返回运营总览", "type": "dashboards" }],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_background_jobs_queued{status=\"pending\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "待处理任务",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 0 },
+      "id": 2,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_background_jobs_in_progress)", "instant": true, "range": false, "refId": "A" }],
+      "title": "执行中任务",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 0 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_background_jobs_queued{status=\"failed\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "失败任务",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 0 },
+      "id": 4,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(rate(nexus_background_job_claim_failures_total[5m]))", "instant": true, "range": false, "refId": "A" }],
+      "title": "领取失败速率",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 0 },
+      "id": 5,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(up{job=\"nexus-worker\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "抓取状态",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 0 },
+      "id": 6,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(process_resident_memory_bytes{job=\"nexus-worker\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "常驻内存",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
+      "id": 7,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (status) (nexus_background_jobs_queued)", "legendFormat": "{{status}}", "range": true, "refId": "A" }],
+      "title": "任务状态趋势",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
+      "id": 8,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (job_type, outcome) (rate(nexus_background_jobs_total[5m]))", "legendFormat": "{{job_type}} · {{outcome}}", "range": true, "refId": "A" }],
+      "title": "处理结果速率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "percentunit" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "id": 9,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(rate(process_cpu_seconds_total{job=\"nexus-worker\"}[5m]))", "legendFormat": "CPU", "range": true, "refId": "A" }],
+      "title": "CPU 使用率",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "id": 10,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(process_resident_memory_bytes{job=\"nexus-worker\"})", "legendFormat": "RSS", "range": true, "refId": "A" }],
+      "title": "内存趋势",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["nexus", "nexus-detail", "worker"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Nexus / Worker 明细",
+  "uid": "nexus-worker",
+  "version": 1,
+  "weekStart": ""
+}

@@ -1,0 +1,125 @@
+{
+  "annotations": { "list": [] },
+  "description": "Nexus 协同连接、活跃房间、Yjs 持久化与 Redis 传输明细。",
+  "editable": false,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [{ "asDropdown": false, "icon": "dashboard", "includeVars": false, "keepTime": true, "tags": ["operations"], "targetBlank": false, "title": "返回运营总览", "type": "dashboards" }],
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_collaboration_connections)", "instant": true, "range": false, "refId": "A" }],
+      "title": "当前连接",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 0 },
+      "id": 2,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_collaboration_rooms)", "instant": true, "range": false, "refId": "A" }],
+      "title": "活跃房间",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 0 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_yjs_pending_writes)", "instant": true, "range": false, "refId": "A" }],
+      "title": "Yjs 待写入",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 0 },
+      "id": 4,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(rate(nexus_yjs_updates_total{result=\"failure\"}[5m]))", "instant": true, "range": false, "refId": "A" }],
+      "title": "Yjs 失败速率",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 0 },
+      "id": 5,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(rate(nexus_redis_operations_total{result=\"failure\"}[5m]))", "instant": true, "range": false, "refId": "A" }],
+      "title": "Redis 失败速率",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 0 },
+      "id": 6,
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "auto" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(up{job=\"nexus-collaboration\"})", "instant": true, "range": false, "refId": "A" }],
+      "title": "抓取状态",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 5 },
+      "id": 7,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [
+        { "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_collaboration_connections)", "legendFormat": "连接", "range": true, "refId": "A" },
+        { "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_collaboration_rooms)", "legendFormat": "房间", "range": true, "refId": "B" },
+        { "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum(nexus_yjs_pending_writes)", "legendFormat": "待写入", "range": true, "refId": "C" }
+      ],
+      "title": "协同负载趋势",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 5 },
+      "id": 8,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (result) (rate(nexus_yjs_updates_total[5m]))", "legendFormat": "{{result}}", "range": true, "refId": "A" }],
+      "title": "Yjs 持久化结果",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "id": 9,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "sum by (operation, result) (rate(nexus_redis_operations_total[5m]))", "legendFormat": "{{operation}} · {{result}}", "range": true, "refId": "A" }],
+      "title": "Redis 操作结果",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "nexus-prometheus" },
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "id": 10,
+      "options": { "legend": { "calcs": ["lastNotNull", "max"], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "nexus-prometheus" }, "editorMode": "code", "expr": "max(process_resident_memory_bytes{job=\"nexus-collaboration\"})", "legendFormat": "RSS", "range": true, "refId": "A" }],
+      "title": "内存趋势",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "15s",
+  "schemaVersion": 39,
+  "tags": ["nexus", "nexus-detail", "collaboration"],
+  "templating": { "list": [] },
+  "time": { "from": "now-6h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Nexus / Collaboration 明细",
+  "uid": "nexus-collaboration",
+  "version": 1,
+  "weekStart": ""
+}
