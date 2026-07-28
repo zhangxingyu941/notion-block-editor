@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createRequire } from "node:module";
 import type { Pool } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPgMemPool } from "../test/pgMemDatabase";
 import { migrateDatabase } from "./database/migrations";
 import { PostgresYjsPersistence } from "./yjsPersistence";
@@ -98,6 +98,47 @@ describe("PostgresYjsPersistence", () => {
     const restoredDocument = new Y.Doc();
     await restartedPersistence.bindState(roomName, restoredDocument);
     expect(restoredDocument.getText("content").toString()).toBe("first second");
+  });
+
+  it("reports aggregate rooms and pending writes without room labels", async () => {
+    const observer = { persisted: vi.fn() };
+    const persistence = new PostgresYjsPersistence(pool, { observer });
+    const document = new Y.Doc();
+    await persistence.bindState(
+      "workspace:workspace-a:document:private-document",
+      document,
+    );
+
+    document.getText("content").insert(0, "private-room-content");
+
+    expect(persistence.getStatistics()).toEqual({ pendingWrites: 1, rooms: 1 });
+    await persistence.flushAll();
+    expect(persistence.getStatistics()).toEqual({ pendingWrites: 0, rooms: 1 });
+    expect(observer.persisted).toHaveBeenCalledWith("success");
+  });
+
+  it("preserves database failures when the persistence observer throws", async () => {
+    const databaseError = new Error("database unavailable");
+    const observer = {
+      persisted: vi.fn(() => {
+        throw new Error("observer failed");
+      }),
+    };
+    const persistence = new PostgresYjsPersistence(pool, { observer });
+    const document = new Y.Doc();
+    await persistence.bindState(
+      "workspace:workspace-a:document:document-failure",
+      document,
+    );
+    vi.spyOn(pool, "query").mockRejectedValueOnce(databaseError);
+
+    document.getText("content").insert(0, "will fail");
+    document.getText("content").insert(9, " after queued failure");
+
+    await expect(persistence.flushAll()).rejects.toBe(databaseError);
+    expect(persistence.getStatistics().pendingWrites).toBe(0);
+    expect(observer.persisted).toHaveBeenCalledWith("failure");
+    expect(observer.persisted).toHaveBeenCalledTimes(1);
   });
 });
 

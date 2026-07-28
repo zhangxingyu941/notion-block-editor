@@ -7,8 +7,10 @@ import {
   COLLABORATION_REMOTE_ORIGIN,
   createRedisCollaborationPubSub,
 } from "../src/server/collaborationPubSub";
+import { createCollaborationMetrics } from "../src/server/collaborationMetrics";
 import { createCollaborationServer } from "../src/server/collaborationServer";
 import { createDatabasePool } from "../src/server/database/pool";
+import { startServiceMetricsServer } from "../src/server/serviceMetricsServer";
 import { PostgresWorkspaceAccessListener } from "../src/server/workspaceAccessNotifications";
 import { PostgresYjsPersistence } from "../src/server/yjsPersistence";
 import type { Awareness } from "y-protocols/awareness";
@@ -46,13 +48,19 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535) {
 
 const pool = createDatabasePool();
 const { authStore, documentAuthorization } = createPostgresServices(pool);
-const collaborationPubSub = createRedisCollaborationPubSub();
+const collaborationMetrics = createCollaborationMetrics();
+const collaborationPubSub = createRedisCollaborationPubSub(
+  undefined,
+  undefined,
+  collaborationMetrics.redisObserver,
+);
 const accessInvalidations = new PostgresWorkspaceAccessListener(pool);
 await accessInvalidations.start();
 const yjsPersistence = new PostgresYjsPersistence(pool, {
   compactionByteThreshold: Number(process.env.COLLAB_YJS_COMPACTION_BYTES ?? 1024 * 1024),
   compactionUpdateThreshold: Number(process.env.COLLAB_YJS_COMPACTION_UPDATES ?? 100),
   ignoredOrigins: new Set([COLLABORATION_REMOTE_ORIGIN]),
+  observer: collaborationMetrics.yjsObserver,
 });
 setPersistence({
   bindState: (roomName, document) => yjsPersistence.bindState(roomName, document),
@@ -72,6 +80,15 @@ const collaborationServer = createCollaborationServer({
   setupConnection: setupWSConnection,
   documentAuthorization,
 });
+const metricsServer = await startServiceMetricsServer({
+  port: Number(process.env.COLLAB_METRICS_PORT ?? "9465"),
+  registry: collaborationMetrics.registry,
+  sample: () => collaborationMetrics.sample({
+    connections: collaborationServer.connections.size,
+    ...yjsPersistence.getStatistics(),
+  }),
+  token: process.env.METRICS_TOKEN ?? "",
+});
 let shuttingDown = false;
 
 async function shutdown() {
@@ -80,8 +97,9 @@ async function shutdown() {
   }
   shuttingDown = true;
   await collaborationServer.close();
-  await accessInvalidations.stop();
+  await metricsServer.close();
   await collaborationPubSub?.close();
+  await accessInvalidations.stop();
   await pool.end();
 }
 

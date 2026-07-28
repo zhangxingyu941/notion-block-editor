@@ -25,8 +25,22 @@ interface RedisSubscriberClient {
   unsubscribe(channel: string, listener?: (message: string) => void): Promise<unknown>;
 }
 
+export type RedisCollaborationOperation =
+  | "connect"
+  | "publish"
+  | "subscribe"
+  | "unsubscribe";
+
+export interface RedisCollaborationObserver {
+  operation(
+    operation: RedisCollaborationOperation,
+    result: "success" | "failure",
+  ): void;
+}
+
 interface RedisCollaborationPubSubOptions {
   instanceId: string;
+  observer?: RedisCollaborationObserver;
   publisher: RedisPublisherClient;
   subscriber: RedisSubscriberClient;
 }
@@ -131,8 +145,10 @@ export class RedisCollaborationPubSub {
       await this.ensureSubscriberConnected();
       await this.options.subscriber.subscribe(binding.channel, binding.onMessage);
       binding.subscribed = true;
+      this.notifyOperation("subscribe", "success");
     } catch {
       binding.subscribed = false;
+      this.notifyOperation("subscribe", "failure");
     }
   }
 
@@ -151,7 +167,9 @@ export class RedisCollaborationPubSub {
         kind,
         payload: Buffer.from(update).toString("base64"),
       } satisfies CollaborationMessage));
+      this.notifyOperation("publish", "success");
     } catch {
+      this.notifyOperation("publish", "failure");
       // Redis transport is optional for local collaboration availability.
     }
   }
@@ -182,7 +200,9 @@ export class RedisCollaborationPubSub {
     if (binding.subscribed && this.options.subscriber.isOpen) {
       try {
         await this.options.subscriber.unsubscribe(binding.channel, binding.onMessage);
+        this.notifyOperation("unsubscribe", "success");
       } catch {
+        this.notifyOperation("unsubscribe", "failure");
         // The Redis connection may already be gone during shutdown.
       }
     }
@@ -192,9 +212,10 @@ export class RedisCollaborationPubSub {
     if (this.options.publisher.isOpen) {
       return;
     }
-    this.publisherConnectPromise ??= this.options.publisher.connect().finally(() => {
-      this.publisherConnectPromise = null;
-    });
+    this.publisherConnectPromise ??= this.connectClient(this.options.publisher)
+      .finally(() => {
+        this.publisherConnectPromise = null;
+      });
     await this.publisherConnectPromise;
   }
 
@@ -202,16 +223,39 @@ export class RedisCollaborationPubSub {
     if (this.options.subscriber.isOpen) {
       return;
     }
-    this.subscriberConnectPromise ??= this.options.subscriber.connect().finally(() => {
-      this.subscriberConnectPromise = null;
-    });
+    this.subscriberConnectPromise ??= this.connectClient(this.options.subscriber)
+      .finally(() => {
+        this.subscriberConnectPromise = null;
+      });
     await this.subscriberConnectPromise;
+  }
+
+  private async connectClient(client: RedisPublisherClient | RedisSubscriberClient) {
+    try {
+      await client.connect();
+      this.notifyOperation("connect", "success");
+    } catch (error) {
+      this.notifyOperation("connect", "failure");
+      throw error;
+    }
+  }
+
+  private notifyOperation(
+    operation: RedisCollaborationOperation,
+    result: "success" | "failure",
+  ) {
+    try {
+      this.options.observer?.operation(operation, result);
+    } catch {
+      // Observability must not change Redis transport behavior.
+    }
   }
 }
 
 export function createRedisCollaborationPubSub(
   redisUrl = process.env.REDIS_URL,
   instanceId = randomUUID(),
+  observer?: RedisCollaborationObserver,
 ) {
   const url = redisUrl?.trim();
   if (!url) {
@@ -224,6 +268,7 @@ export function createRedisCollaborationPubSub(
   subscriber.on("error", () => undefined);
   return new RedisCollaborationPubSub({
     instanceId,
+    observer,
     publisher: publisher as RedisPublisherClient,
     subscriber: subscriber as RedisSubscriberClient,
   });

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createRequire } from "node:module";
 import type { Pool } from "pg";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPgMemPool } from "../test/pgMemDatabase";
 import {
   COLLABORATION_REMOTE_ORIGIN,
@@ -115,8 +115,10 @@ describe("RedisCollaborationPubSub", () => {
     const broker = new FakeRedisBroker();
     const publisher = broker.createClient({ failConnections: true });
     const subscriber = broker.createClient({ failConnections: true });
+    const observer = { operation: vi.fn() };
     const bridge = new RedisCollaborationPubSub({
       instanceId: "offline-instance",
+      observer,
       publisher,
       subscriber,
     });
@@ -129,8 +131,71 @@ describe("RedisCollaborationPubSub", () => {
       new Awareness(document),
     )).resolves.toBeUndefined();
     document.getText("content").insert(0, "local still works");
+    await waitUntil(() => observer.operation.mock.calls.length >= 4);
 
     expect(document.getText("content").toString()).toBe("local still works");
+    expect(observer.operation).toHaveBeenCalledWith("connect", "failure");
+    expect(observer.operation).toHaveBeenCalledWith("subscribe", "failure");
+    expect(observer.operation).toHaveBeenCalledWith("publish", "failure");
+  });
+
+  it("reports only fixed successful operations without room or payload data", async () => {
+    const broker = new FakeRedisBroker();
+    const observer = { operation: vi.fn() };
+    const bridge = new RedisCollaborationPubSub({
+      instanceId: "observed-instance",
+      observer,
+      publisher: broker.createClient(),
+      subscriber: broker.createClient(),
+    });
+    resources.push(bridge);
+    const document = new Y.Doc();
+    await bridge.attachRoom(
+      "workspace:private-workspace:document:private-document",
+      document,
+      new Awareness(document),
+    );
+
+    document.getText("content").insert(0, "private update body");
+    await waitUntil(() => broker.messages.length === 1);
+    await bridge.close();
+
+    expect(observer.operation.mock.calls).toEqual([
+      ["connect", "success"],
+      ["subscribe", "success"],
+      ["connect", "success"],
+      ["publish", "success"],
+      ["unsubscribe", "success"],
+    ]);
+    expect(JSON.stringify(observer.operation.mock.calls)).not.toContain("private");
+  });
+
+  it("does not let observer failures change Redis transport behavior", async () => {
+    const broker = new FakeRedisBroker();
+    const observer = {
+      operation: vi.fn(() => {
+        throw new Error("observer failed");
+      }),
+    };
+    const bridge = new RedisCollaborationPubSub({
+      instanceId: "observer-failure-instance",
+      observer,
+      publisher: broker.createClient(),
+      subscriber: broker.createClient(),
+    });
+    resources.push(bridge);
+    const document = new Y.Doc();
+
+    await expect(bridge.attachRoom(
+      "workspace:workspace-a:document:document-1",
+      document,
+      new Awareness(document),
+    )).resolves.toBeUndefined();
+    document.getText("content").insert(0, "still published");
+    await waitUntil(() => broker.messages.length === 1);
+
+    expect(JSON.parse(broker.messages[0]).kind).toBe("update");
+    expect(observer.operation).toHaveBeenCalled();
   });
 });
 

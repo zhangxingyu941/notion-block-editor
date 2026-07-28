@@ -10,6 +10,11 @@ interface PostgresYjsPersistenceOptions {
   compactionUpdateThreshold?: number;
   ignoredOrigins?: ReadonlySet<unknown>;
   now?: () => number;
+  observer?: YjsPersistenceObserver;
+}
+
+export interface YjsPersistenceObserver {
+  persisted(result: "success" | "failure"): void;
 }
 
 interface RoomState {
@@ -33,6 +38,8 @@ export class PostgresYjsPersistence {
   private readonly compactionUpdateThreshold: number;
   private readonly ignoredOrigins: ReadonlySet<unknown>;
   private readonly now: () => number;
+  private readonly observer?: YjsPersistenceObserver;
+  private pendingWrites = 0;
   private readonly rooms = new Map<Yjs.Doc, RoomState>();
 
   constructor(
@@ -49,6 +56,7 @@ export class PostgresYjsPersistence {
     );
     this.ignoredOrigins = options.ignoredOrigins ?? new Set();
     this.now = options.now ?? Date.now;
+    this.observer = options.observer;
   }
 
   bindState(roomName: string, document: Yjs.Doc): Promise<void> {
@@ -76,7 +84,20 @@ export class PostgresYjsPersistence {
         return;
       }
       const copiedUpdate = Uint8Array.from(update);
-      state.pending = state.pending.then(() => this.appendUpdate(state, copiedUpdate));
+      this.pendingWrites += 1;
+      state.pending = state.pending
+        .then(async () => {
+          try {
+            await this.appendUpdate(state, copiedUpdate);
+            this.notifyPersisted("success");
+          } catch (error) {
+            this.notifyPersisted("failure");
+            throw error;
+          }
+        })
+        .finally(() => {
+          this.pendingWrites -= 1;
+        });
     };
     state.ready = this.loadState(state).then(() => {
       document.on("update", state.onUpdate);
@@ -111,6 +132,13 @@ export class PostgresYjsPersistence {
       await state.ready;
       await state.pending;
     }));
+  }
+
+  getStatistics() {
+    return {
+      pendingWrites: this.pendingWrites,
+      rooms: this.rooms.size,
+    };
   }
 
   private async loadState(state: RoomState) {
@@ -182,6 +210,14 @@ export class PostgresYjsPersistence {
       throw error;
     } finally {
       client.release();
+    }
+  }
+
+  private notifyPersisted(result: "success" | "failure") {
+    try {
+      this.observer?.persisted(result);
+    } catch {
+      // Observability must not change persistence behavior.
     }
   }
 }
