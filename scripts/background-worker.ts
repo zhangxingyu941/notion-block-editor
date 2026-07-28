@@ -7,6 +7,8 @@ import {
 } from "../src/server/backgroundJobWorker";
 import { PostgresBackgroundJobQueue } from "../src/server/backgroundJobQueue";
 import { createDatabasePool } from "../src/server/database/pool";
+import { startServiceMetricsServer } from "../src/server/serviceMetricsServer";
+import { createWorkerMetrics } from "../src/server/workerMetrics";
 import { WorkspaceInviteDeliveryJobHandler } from "../src/server/workspaceInviteDeliveryJobHandler";
 import { WORKSPACE_INVITE_DELIVERY_JOB_TYPE } from "../src/server/workspaceInviteDeliveryJobs";
 import { createWorkspaceInviteMailerFromEnvironment } from "../src/server/workspaceInviteMailer";
@@ -26,6 +28,16 @@ new URL(appUrl);
 
 const pool = createDatabasePool();
 const queue = new PostgresBackgroundJobQueue(pool);
+const workerMetrics = createWorkerMetrics({
+  queue,
+  registeredJobTypes: new Set([WORKSPACE_INVITE_DELIVERY_JOB_TYPE]),
+});
+const metricsServer = await startServiceMetricsServer({
+  port: Number(process.env.WORKER_METRICS_PORT ?? "9464"),
+  registry: workerMetrics.registry,
+  sample: workerMetrics.sample,
+  token: process.env.METRICS_TOKEN ?? "",
+});
 const cipher = new BackgroundJobPayloadCipher(secret);
 const invitationHandler = new WorkspaceInviteDeliveryJobHandler({
   appUrl,
@@ -42,6 +54,7 @@ const worker = new BackgroundJobWorker({
       console.error(JSON.stringify({ event, ...details }));
     },
   },
+  observer: workerMetrics.observer,
   queue,
 });
 
@@ -51,6 +64,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   await worker.stop();
+  await metricsServer.close();
   await pool.end();
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   backgroundJobRetryDelay,
   PostgresBackgroundJobQueue,
@@ -27,4 +27,26 @@ it("constructs a queue with its configured lease", () => {
   });
 
   expect(queue).toBeInstanceOf(PostgresBackgroundJobQueue);
+});
+
+it("counts every queue status without returning job data", async () => {
+  const query = vi.fn().mockResolvedValue({
+    rows: [
+      { count: "2", status: "pending" },
+      { count: 1, status: "running" },
+      { count: "3", status: "succeeded" },
+    ],
+  });
+  const queue = new PostgresBackgroundJobQueue({ query } as never);
+
+  await expect(queue.countByStatus()).resolves.toEqual({
+    cancelled: 0,
+    failed: 0,
+    pending: 2,
+    running: 1,
+    succeeded: 3,
+  });
+  expect(query).toHaveBeenCalledWith(
+    expect.stringContaining("GROUP BY status"),
+  );
 });

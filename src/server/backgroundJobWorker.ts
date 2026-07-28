@@ -19,6 +19,19 @@ export interface BackgroundJobHandler {
   finalizeFailure?: BackgroundJobFinalizer;
 }
 
+export type BackgroundJobOutcome =
+  | "succeeded"
+  | "cancelled"
+  | "retrying"
+  | "failed"
+  | "lease_expired";
+
+export interface BackgroundJobObserver {
+  claimFailed(): void;
+  finished(jobType: string, outcome: BackgroundJobOutcome): void;
+  started(jobType: string): void;
+}
+
 export class RetryableBackgroundJobError extends Error {
   readonly retryable: true = true;
 
@@ -58,6 +71,7 @@ export interface BackgroundJobWorkerOptions {
   logger?: {
     error(event: string, details: Record<string, string | number>): void;
   };
+  observer?: BackgroundJobObserver;
   now?: () => number;
   queue: Pick<
     PostgresBackgroundJobQueue,
@@ -79,6 +93,7 @@ export class BackgroundJobWorker {
   private lastCleanupAt: number | null = null;
   private readonly logger: NonNullable<BackgroundJobWorkerOptions["logger"]>;
   private readonly now: () => number;
+  private readonly observer?: BackgroundJobObserver;
   private readonly queue: BackgroundJobWorkerOptions["queue"];
   private running: Promise<void> | null = null;
   private readonly sleep: (milliseconds: number, signal: AbortSignal) => Promise<void>;
@@ -93,6 +108,7 @@ export class BackgroundJobWorker {
     this.idlePollMs = positiveInteger(options.idlePollMs, DEFAULT_IDLE_POLL_MS);
     this.logger = options.logger ?? { error: () => undefined };
     this.now = options.now ?? Date.now;
+    this.observer = options.observer;
     this.queue = options.queue;
     this.sleep = options.sleep ?? sleepWithAbort;
     this.workerId = options.workerId ?? `worker-${process.pid}-${randomUUID()}`;
@@ -110,14 +126,17 @@ export class BackgroundJobWorker {
         new PermanentBackgroundJobError("job_lease_expired_after_final_attempt"),
         handler?.finalizeFailure,
       );
+      this.notify(() => this.observer?.finished(claim.job.type, "lease_expired"));
       return true;
     }
 
+    this.notify(() => this.observer?.started(claim.job.type));
     if (!handler) {
-      await this.failJob(
+      const outcome = await this.failJob(
         claim.job,
         new PermanentBackgroundJobError("unknown_background_job_type"),
       );
+      this.notify(() => this.observer?.finished(claim.job.type, outcome));
       return true;
     }
 
@@ -125,16 +144,23 @@ export class BackgroundJobWorker {
     try {
       result = await handler.execute(claim.job);
     } catch (error) {
-      await this.failJob(claim.job, failureDetails(error), handler.finalizeFailure);
+      const outcome = await this.failJob(
+        claim.job,
+        failureDetails(error),
+        handler.finalizeFailure,
+      );
+      this.notify(() => this.observer?.finished(claim.job.type, outcome));
       return true;
     }
 
     if (result.status === "cancelled") {
       await this.queue.cancel(claim.job.id, this.workerId);
+      this.notify(() => this.observer?.finished(claim.job.type, "cancelled"));
       return true;
     }
 
     await this.queue.complete(claim.job.id, this.workerId);
+    this.notify(() => this.observer?.finished(claim.job.type, "succeeded"));
     return true;
   }
 
@@ -198,7 +224,7 @@ export class BackgroundJobWorker {
       type: job.type,
       workerId: this.workerId,
     });
-    await this.queue.fail(job.id, this.workerId, details, finalizer);
+    return this.queue.fail(job.id, this.workerId, details, finalizer);
   }
 
   private async runLoop(signal: AbortSignal) {
@@ -212,6 +238,7 @@ export class BackgroundJobWorker {
         }
       } catch {
         if (signal.aborted) return;
+        this.notify(() => this.observer?.claimFailed());
         const delay = Math.min(
           1_000 * 2 ** claimFailures,
           MAX_CLAIM_FAILURE_BACKOFF_MS,
@@ -223,6 +250,14 @@ export class BackgroundJobWorker {
         });
         await this.sleep(delay, signal);
       }
+    }
+  }
+
+  private notify(notify: () => void) {
+    try {
+      notify();
+    } catch {
+      // Observability must not change job processing.
     }
   }
 }

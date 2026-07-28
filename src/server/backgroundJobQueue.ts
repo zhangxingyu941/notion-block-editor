@@ -106,6 +106,27 @@ export class PostgresBackgroundJobQueue {
     this.now = options.now ?? Date.now;
   }
 
+  async countByStatus(): Promise<Record<BackgroundJobStatus, number>> {
+    const result = await this.pool.query<{
+      count: number | string;
+      status: BackgroundJobStatus;
+    }>(
+      "SELECT status, COUNT(*)::int AS count "
+        + "FROM background_jobs GROUP BY status",
+    );
+    const counts: Record<BackgroundJobStatus, number> = {
+      cancelled: 0,
+      failed: 0,
+      pending: 0,
+      running: 0,
+      succeeded: 0,
+    };
+    for (const row of result.rows) {
+      counts[row.status] = Number(row.count);
+    }
+    return counts;
+  }
+
   async enqueue<TPayload>(
     client: PoolClient,
     input: EnqueueBackgroundJobInput<TPayload>,

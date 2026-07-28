@@ -216,6 +216,91 @@ describe("BackgroundJobWorker", () => {
     expect(queue.cleanup).toHaveBeenCalledTimes(2);
   });
 
+  it("reports only fixed job lifecycle outcomes", async () => {
+    const observer = {
+      claimFailed: vi.fn(),
+      finished: vi.fn(),
+      started: vi.fn(),
+    };
+    handlers.set("success", {
+      execute: vi.fn().mockResolvedValue({ status: "succeeded" }),
+    });
+    handlers.set("cancel", {
+      execute: vi.fn().mockResolvedValue({ status: "cancelled" }),
+    });
+    handlers.set("retry", {
+      execute: vi.fn().mockRejectedValue(
+        new RetryableBackgroundJobError("smtp_delivery_failed"),
+      ),
+    });
+    handlers.set("lease", { execute: vi.fn(), finalizeFailure: vi.fn() });
+    queue.claimNext
+      .mockResolvedValueOnce({
+        disposition: "execute",
+        job: job({ type: "success" }),
+      })
+      .mockResolvedValueOnce({
+        disposition: "execute",
+        job: job({ type: "cancel" }),
+      })
+      .mockResolvedValueOnce({
+        disposition: "execute",
+        job: job({ type: "retry" }),
+      })
+      .mockResolvedValueOnce({
+        disposition: "finalize-expired-lease",
+        job: job({ attempts: 5, type: "lease" }),
+      });
+    queue.fail
+      .mockResolvedValueOnce("retrying")
+      .mockResolvedValueOnce("failed");
+    const observedWorker = createWorker({ observer });
+
+    await observedWorker.runOnce();
+    await observedWorker.runOnce();
+    await observedWorker.runOnce();
+    await observedWorker.runOnce();
+
+    expect(observer.started.mock.calls).toEqual([
+      ["success"],
+      ["cancel"],
+      ["retry"],
+    ]);
+    expect(observer.finished.mock.calls).toEqual([
+      ["success", "succeeded"],
+      ["cancel", "cancelled"],
+      ["retry", "retrying"],
+      ["lease", "lease_expired"],
+    ]);
+  });
+
+  it("does not let observer failures change job completion", async () => {
+    queue.claimNext.mockResolvedValueOnce({
+      disposition: "execute",
+      job: job({ type: "known" }),
+    });
+    handlers.set("known", {
+      execute: vi.fn().mockResolvedValue({ status: "succeeded" }),
+    });
+    const observedWorker = createWorker({
+      observer: {
+        claimFailed: () => {
+          throw new Error("observer failed");
+        },
+        finished: () => {
+          throw new Error("observer failed");
+        },
+        started: () => {
+          throw new Error("observer failed");
+        },
+      },
+    });
+
+    await expect(observedWorker.runOnce()).resolves.toBe(true);
+
+    expect(queue.complete).toHaveBeenCalledWith("job-1", observedWorker.workerId);
+  });
+
   function createWorker(
     overrides: Partial<BackgroundJobWorkerOptions> = {},
   ) {
