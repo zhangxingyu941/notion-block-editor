@@ -30,6 +30,8 @@ GRAFANA_ADMIN_PASSWORD=<independent-long-random-password>
 GRAFANA_PORT=3001
 AUTH_CREDENTIAL_KEY_ID=<generated-key-id>
 AUTH_CREDENTIAL_PRIVATE_KEY_HOST_FILE=.secrets/auth-credential-private.pem
+WEB_PORT=127.0.0.1:3000
+COLLAB_EXTERNAL_PORT=127.0.0.1:1234
 
 APP_URL=https://nexus.example.com
 NEXT_PUBLIC_COLLABORATION_URL=wss://nexus.example.com/collaboration

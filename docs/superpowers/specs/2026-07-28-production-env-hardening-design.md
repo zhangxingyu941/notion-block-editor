@@ -8,7 +8,7 @@
 
 生产环境文件将新增高熵 `METRICS_TOKEN`、独立的 Grafana 管理员密码，以及 `GRAFANA_ADMIN_USER=admin`、`GRAFANA_PORT=3001` 和 `BACKGROUND_JOB_CONCURRENCY=4`。
 
-所有公网 Web 流量均通过受信任的反向代理进入应用，因此还将设置 `AUTH_TRUST_PROXY=true`。`docker-compose.yml` 仅向 `web` 服务传入此变量，使认证限流和审计事件使用代理提供的真实客户端地址。数据库、后台任务、协同服务、上传存储和公开 URL 保持不变。
+所有公网 Web 流量均通过受信任的反向代理进入应用，因此还将设置 `AUTH_TRUST_PROXY=true`。`docker-compose.yml` 仅向 `web` 服务传入此变量，使认证限流和审计事件使用代理提供的真实客户端地址。生产文件还会将 Web 和协同宿主机端口绑定到 `127.0.0.1`，避免绕过反向代理直接伪造客户端地址。数据库、后台任务、上传存储和公开 URL 保持不变。
 
 ## 安全性
 
