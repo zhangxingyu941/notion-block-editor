@@ -45,7 +45,7 @@ M9.3 已有的 HTTP 请求、延迟、异常和 PostgreSQL 连接池指标保持
 nexus_object_storage_operations_total{operation,result}
 ~~~
 
-operation 只能是 get、put、delete、copy 或 signed_url；result 只能是 success 或 failure。无法识别的 SDK 异常只记录为 failure，不记录异常文本。
+operation 只能是 get、put、delete 或 delete_prefix；result 只能是 success 或 failure。无法识别的 SDK 异常只记录为 failure，不记录异常文本。
 
 ### Worker
 
@@ -58,7 +58,7 @@ nexus_background_jobs_queued{status}
 nexus_background_job_claim_failures_total
 ~~~
 
-job_type 只允许已注册 handler 的类型，当前为 workspace_invite_delivery；其他值统一归为 unknown。outcome 只能是 succeeded、cancelled、retrying、failed 或 lease_expired。队列状态只聚合 PostgreSQL 中 pending、running、succeeded、failed 和 cancelled 的数量，不包含任务 ID、payload 或错误信息。
+job_type 只允许已注册 handler 的类型，当前为 workspace-invite.delivery；其他值统一归为 unknown。outcome 只能是 succeeded、cancelled、retrying、failed 或 lease_expired。队列状态只聚合 PostgreSQL 中 pending、running、succeeded、failed 和 cancelled 的数量，不包含任务 ID、payload 或错误信息。
 
 worker 在任务终态和领取任务失败时发送 observer 事件。指标 sampler 从 PostgreSQL 聚合队列状态。observer 或 sampler 失败必须被隔离，不能改变任务确认、重试、finalizer 或 worker 主循环行为。
 
