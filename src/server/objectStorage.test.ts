@@ -2,8 +2,85 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeleteObjectCommand, DeleteObjectsCommand, ListObjectsV2Command } from "@aws-sdk/client-s3";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createObjectKey, LocalObjectStorage, S3ObjectStorage } from "./objectStorage";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createObjectStorage,
+  createObjectKey,
+  createObservedObjectStorage,
+  LocalObjectStorage,
+  type ObjectStorage,
+  S3ObjectStorage,
+} from "./objectStorage";
+import { getHttpMetrics } from "./httpMetrics";
+
+describe("observed object storage", () => {
+  it("reports fixed success and failure labels without object data", async () => {
+    const failure = new Error("storage unavailable");
+    const stored = {
+      body: new Uint8Array([1, 2, 3]),
+      contentType: "image/png",
+      size: 3,
+    };
+    const storage: ObjectStorage = {
+      deleteObject: vi.fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(failure),
+      deletePrefix: vi.fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(failure),
+      getObject: vi.fn()
+        .mockResolvedValueOnce(stored)
+        .mockRejectedValueOnce(failure),
+      putObject: vi.fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(failure),
+    };
+    const metrics = { operation: vi.fn() };
+    const observed = createObservedObjectStorage(storage, metrics);
+    const key = "workspace-secret/private-object.png";
+    const prefix = "workspace-secret/";
+
+    await expect(observed.putObject(key, stored.body, stored.contentType))
+      .resolves.toBeUndefined();
+    await expect(observed.getObject(key)).resolves.toBe(stored);
+    await expect(observed.deleteObject(key)).resolves.toBeUndefined();
+    await expect(observed.deletePrefix(prefix)).resolves.toBeUndefined();
+    await expect(observed.putObject(key, stored.body, stored.contentType))
+      .rejects.toBe(failure);
+    await expect(observed.getObject(key)).rejects.toBe(failure);
+    await expect(observed.deleteObject(key)).rejects.toBe(failure);
+    await expect(observed.deletePrefix(prefix)).rejects.toBe(failure);
+
+    expect(metrics.operation.mock.calls).toEqual([
+      ["put", "success"],
+      ["get", "success"],
+      ["delete", "success"],
+      ["delete_prefix", "success"],
+      ["put", "failure"],
+      ["get", "failure"],
+      ["delete", "failure"],
+      ["delete_prefix", "failure"],
+    ]);
+    expect(JSON.stringify(metrics.operation.mock.calls)).not.toContain("workspace-secret");
+  });
+
+  it("does not let metrics failures change storage behavior", async () => {
+    const storage: ObjectStorage = {
+      deleteObject: vi.fn().mockResolvedValue(undefined),
+      deletePrefix: vi.fn().mockResolvedValue(undefined),
+      getObject: vi.fn(),
+      putObject: vi.fn(),
+    };
+    const observed = createObservedObjectStorage(storage, {
+      operation() {
+        throw new Error("metrics failed");
+      },
+    });
+
+    await expect(observed.deleteObject("workspace-1/object.png"))
+      .resolves.toBeUndefined();
+  });
+});
 
 describe("LocalObjectStorage", () => {
   let storageDir = "";
@@ -29,6 +106,30 @@ describe("LocalObjectStorage", () => {
       size: body.byteLength,
     });
     expect(Array.from(stored.body)).toEqual(Array.from(body));
+  });
+
+  it("connects factory-created storage to the Web metrics registry", async () => {
+    const previousDirectory = process.env.OBJECT_STORAGE_LOCAL_DIR;
+    const previousDriver = process.env.OBJECT_STORAGE_DRIVER;
+    process.env.OBJECT_STORAGE_LOCAL_DIR = storageDir;
+    delete process.env.OBJECT_STORAGE_DRIVER;
+    try {
+      const storage = createObjectStorage();
+
+      await storage.putObject(
+        "workspace-1/observed.png",
+        new Uint8Array([1]),
+        "image/png",
+      );
+      const text = await getHttpMetrics().render();
+
+      expect(text).toContain(
+        'nexus_object_storage_operations_total{operation="put",result="success"}',
+      );
+    } finally {
+      setEnvironment("OBJECT_STORAGE_LOCAL_DIR", previousDirectory);
+      setEnvironment("OBJECT_STORAGE_DRIVER", previousDriver);
+    }
   });
 
   it("creates workspace-scoped keys and rejects traversal", async () => {
@@ -77,6 +178,14 @@ describe("LocalObjectStorage", () => {
     await expect(storage.deletePrefix("workspace-1/a.png")).rejects.toThrow("对象前缀不正确");
   });
 });
+
+function setEnvironment(name: string, value: string | undefined) {
+  if (value === undefined) {
+    delete process.env[name];
+    return;
+  }
+  process.env[name] = value;
+}
 
 describe("S3ObjectStorage", () => {
   it("deletes exactly one validated object key", async () => {

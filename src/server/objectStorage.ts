@@ -9,6 +9,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { getHttpMetrics } from "./httpMetrics";
 
 export interface StoredObject {
   body: Uint8Array;
@@ -21,6 +22,57 @@ export interface ObjectStorage {
   deletePrefix: (prefix: string) => Promise<void>;
   getObject: (key: string) => Promise<StoredObject>;
   putObject: (key: string, body: Uint8Array, contentType: string) => Promise<void>;
+}
+
+export type ObjectStorageOperation = "get" | "put" | "delete" | "delete_prefix";
+
+export interface ObjectStorageMetrics {
+  operation(
+    operation: ObjectStorageOperation,
+    result: "success" | "failure",
+  ): void;
+}
+
+export function createObservedObjectStorage(
+  storage: ObjectStorage,
+  metrics: ObjectStorageMetrics,
+): ObjectStorage {
+  const observe = async <T>(
+    operation: ObjectStorageOperation,
+    action: () => Promise<T>,
+  ) => {
+    try {
+      const result = await action();
+      notifyObjectStorageMetrics(metrics, operation, "success");
+      return result;
+    } catch (error) {
+      notifyObjectStorageMetrics(metrics, operation, "failure");
+      throw error;
+    }
+  };
+
+  return {
+    deleteObject: (key) => observe("delete", () => storage.deleteObject(key)),
+    deletePrefix: (prefix) => (
+      observe("delete_prefix", () => storage.deletePrefix(prefix))
+    ),
+    getObject: (key) => observe("get", () => storage.getObject(key)),
+    putObject: (key, body, contentType) => (
+      observe("put", () => storage.putObject(key, body, contentType))
+    ),
+  };
+}
+
+function notifyObjectStorageMetrics(
+  metrics: ObjectStorageMetrics,
+  operation: ObjectStorageOperation,
+  result: "success" | "failure",
+) {
+  try {
+    metrics.operation(operation, result);
+  } catch {
+    // Observability must not change object storage behavior.
+  }
 }
 
 function validateObjectKey(key: string) {
@@ -227,6 +279,7 @@ export class S3ObjectStorage implements ObjectStorage {
 }
 
 export function createObjectStorage(): ObjectStorage {
+  let storage: ObjectStorage;
   if (process.env.OBJECT_STORAGE_DRIVER === "s3") {
     const bucket = process.env.S3_BUCKET?.trim();
 
@@ -234,7 +287,7 @@ export function createObjectStorage(): ObjectStorage {
       throw new Error("S3_BUCKET 未配置");
     }
 
-    return new S3ObjectStorage({
+    storage = new S3ObjectStorage({
       accessKeyId: process.env.S3_ACCESS_KEY_ID,
       bucket,
       endpoint: process.env.S3_ENDPOINT,
@@ -242,7 +295,13 @@ export function createObjectStorage(): ObjectStorage {
       region: process.env.S3_REGION || "us-east-1",
       secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
     });
+  } else {
+    storage = new LocalObjectStorage();
   }
 
-  return new LocalObjectStorage();
+  return createObservedObjectStorage(storage, {
+    operation(operation, result) {
+      getHttpMetrics().objectStorage(operation, result);
+    },
+  });
 }

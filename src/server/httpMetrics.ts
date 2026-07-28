@@ -7,6 +7,7 @@ import {
 } from "prom-client";
 import { getDatabasePool, hasDatabaseConfiguration } from "./database/pool";
 import type { HttpMetrics } from "./httpObservability";
+import type { ObjectStorageOperation } from "./objectStorage";
 
 interface DatabasePoolCounts {
   idleCount: number;
@@ -23,6 +24,10 @@ interface CreateHttpMetricsOptions {
 export interface PrometheusHttpMetrics extends HttpMetrics {
   collectDatabasePool(): void;
   contentType(): string;
+  objectStorage(
+    operation: ObjectStorageOperation,
+    result: "success" | "failure",
+  ): void;
   render(): Promise<string>;
 }
 
@@ -67,6 +72,12 @@ export function createHttpMetrics(
     name: "nexus_database_pool_connections",
     registers: [registry],
   });
+  const objectStorageOperations = new Counter({
+    help: "Nexus object storage operation outcomes",
+    labelNames: ["operation", "result"],
+    name: "nexus_object_storage_operations_total",
+    registers: [registry],
+  });
 
   if (options.collectDefaultMetrics !== false) {
     collectDefaultMetrics({ register: registry });
@@ -96,6 +107,9 @@ export function createHttpMetrics(
     },
     fail(input) {
       failures.inc(input);
+    },
+    objectStorage(operation, result) {
+      objectStorageOperations.inc({ operation, result });
     },
     render() {
       return registry.metrics();

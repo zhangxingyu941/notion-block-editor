@@ -37,4 +37,24 @@ describe("HTTP Prometheus metrics", () => {
     expect(text).toContain('nexus_http_request_failures_total{method="POST",route="/api/auth/session"} 1');
     expect(text).not.toContain("request_id");
   });
+
+  it("records object storage outcomes with fixed labels", async () => {
+    const metrics = createHttpMetrics({
+      collectDefaultMetrics: false,
+      registry: new Registry(),
+    });
+
+    metrics.objectStorage("put", "success");
+    metrics.objectStorage("get", "failure");
+    const text = await metrics.render();
+
+    expect(text).toContain(
+      'nexus_object_storage_operations_total{operation="put",result="success"} 1',
+    );
+    expect(text).toContain(
+      'nexus_object_storage_operations_total{operation="get",result="failure"} 1',
+    );
+    expect(text).not.toContain("object_key");
+    expect(text).not.toContain("workspace-secret");
+  });
 });
