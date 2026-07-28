@@ -5,11 +5,13 @@ import {
 } from "@playwright/test";
 
 test("provisions Grafana dashboards and healthy Prometheus targets", async ({ request }) => {
-  expect((await request.get("/api/auth/session")).status()).toBe(200);
+  expect((await request.get("/api/health")).status()).toBe(200);
+  expect((await request.get("/api/auth/session")).status()).toBe(401);
   const grafana = await playwrightRequest.newContext({
     baseURL: process.env.GRAFANA_URL ?? "http://127.0.0.1:3001",
     httpCredentials: {
       password: requiredGrafanaPassword(),
+      send: "always",
       username: process.env.GRAFANA_ADMIN_USER?.trim() || "admin",
     },
   });
