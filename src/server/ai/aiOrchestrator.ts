@@ -15,6 +15,7 @@ import type { AiMetrics, AiRequestOutcome } from "./aiMetrics";
 export type AiStreamEvent =
   | { operation: AiOperation; runId: string; type: "run" }
   | { text: string; type: "delta" }
+  | { text: string; type: "result" }
   | { type: "usage"; usage: AiUsage }
   | { type: "done" }
   | { code: AiErrorCode; retryable: boolean; type: "error" };
