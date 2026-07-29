@@ -1,6 +1,10 @@
-import { Copy, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { Copy, ListTodo, RotateCcw, Sparkles, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import type { EditorDocument } from "../model/block";
+import type { DocumentSnapshot } from "../persistence/documentRepository";
+import type { DatabaseWorkspaceMember } from "../session/sessionTypes";
+import { AiTaskExtractionPanel } from "./AiTaskExtractionPanel";
 import {
   createAiTextTransformClient,
   type AiTextTransformOperation,
@@ -13,8 +17,10 @@ import {
 export type { AiGenerationBaseline } from "./aiTextSelection";
 
 interface AiTextToolsPanelProps {
+  document: EditorDocument;
   documentId: string;
   isOpen: boolean;
+  isReadOnly: boolean;
   onApplyResult: (
     selection: AiTextSelectionSnapshot,
     result: string,
@@ -23,11 +29,14 @@ interface AiTextToolsPanelProps {
   onClose: () => void;
   onPrepareGeneration?: () => Promise<AiGenerationBaseline | null>;
   onReplaceCurrentSelection: (result: string) => boolean;
+  onTaskCommitted?: (snapshot: DocumentSnapshot) => void;
   selection: AiTextSelectionSnapshot | null;
   workspaceId: string;
+  workspaceMembers: DatabaseWorkspaceMember[];
 }
 
 type PanelStatus = "idle" | "streaming" | "result" | "conflict" | "error" | "applied";
+type AiWorkbenchTab = "text" | "tasks";
 
 const OPERATIONS: Array<{ label: string; operation: AiTextTransformOperation }> = [
   { label: "Rewrite", operation: "rewrite" },
@@ -48,14 +57,18 @@ const LANGUAGES = [
 ] as const;
 
 export function AiTextToolsPanel({
+  document,
   documentId,
   isOpen,
+  isReadOnly,
   onApplyResult,
   onClose,
   onPrepareGeneration,
   onReplaceCurrentSelection,
+  onTaskCommitted,
   selection,
   workspaceId,
+  workspaceMembers,
 }: AiTextToolsPanelProps) {
   const client = useMemo(() => createAiTextTransformClient(), []);
   const controllerRef = useRef<AbortController | null>(null);
@@ -70,6 +83,8 @@ export function AiTextToolsPanel({
   const [targetLanguage, setTargetLanguage] = useState<"" | (typeof LANGUAGES)[number][0]>("");
   const [isTranslationOpen, setIsTranslationOpen] = useState(false);
   const [isAvailable, setIsAvailable] = useState<boolean | null>(null);
+  const [activeTab, setActiveTab] = useState<AiWorkbenchTab>("text");
+  const taskToolsEnabled = Boolean(onTaskCommitted && onPrepareGeneration && !isReadOnly);
 
   useEffect(() => {
     if (!isOpen || !onPrepareGeneration) {
@@ -92,6 +107,10 @@ export function AiTextToolsPanel({
   }, [client, isOpen, onPrepareGeneration]);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
+
+  useEffect(() => {
+    if (!taskToolsEnabled && activeTab === "tasks") setActiveTab("text");
+  }, [activeTab, taskToolsEnabled]);
 
   const start = async (operation: AiTextTransformOperation) => {
     if (!selection || !onPrepareGeneration || status === "streaming"
@@ -185,13 +204,52 @@ export function AiTextToolsPanel({
       <header className="ai-text-tools-header">
         <div className="flex items-center gap-2">
           <Sparkles aria-hidden="true" className="size-4" />
-          <h2>AI Edit</h2>
+          <h2>AI</h2>
         </div>
         <Button aria-label="Close AI tools" onClick={onClose} size="icon" type="button" variant="ghost">
           <X aria-hidden="true" className="size-4" />
         </Button>
       </header>
 
+      <div aria-label="AI 工作台" className="ai-workbench-tabs" role="tablist">
+        <Button
+          aria-selected={activeTab === "text"}
+          onClick={() => setActiveTab("text")}
+          role="tab"
+          size="sm"
+          type="button"
+          variant={activeTab === "text" ? "secondary" : "ghost"}
+        >
+          文本处理
+        </Button>
+        {taskToolsEnabled ? (
+          <Button
+            aria-selected={activeTab === "tasks"}
+            onClick={() => setActiveTab("tasks")}
+            role="tab"
+            size="sm"
+            type="button"
+            variant={activeTab === "tasks" ? "secondary" : "ghost"}
+          >
+            <ListTodo aria-hidden="true" className="size-4" />
+            提取任务
+          </Button>
+        ) : null}
+      </div>
+
+      {activeTab === "tasks" && onTaskCommitted ? (
+        <AiTaskExtractionPanel
+          document={document}
+          isAvailable={isAvailable === true}
+          isReadOnly={isReadOnly}
+          onPrepareGeneration={onPrepareGeneration}
+          onTaskCommitted={onTaskCommitted}
+          selection={selection}
+          workspaceId={workspaceId}
+          workspaceMembers={workspaceMembers}
+        />
+      ) : (
+        <div className="ai-text-tools-content">
       <section className="ai-text-tools-actions" aria-label="AI text actions">
         {OPERATIONS.map(({ label, operation }) => (
           <Button
@@ -272,6 +330,8 @@ export function AiTextToolsPanel({
           </Button>
         </div>
       ) : null}
+        </div>
+      )}
     </aside>
   );
 }

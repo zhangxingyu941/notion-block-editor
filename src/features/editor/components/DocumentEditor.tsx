@@ -37,6 +37,7 @@ import { MembersPopover } from "./document/MembersPopover";
 import { SharePopover } from "./document/SharePopover";
 import { MarkdownTransferDialog } from "./MarkdownTransferDialog";
 import { MarkdownTransferClientError, createMarkdownTransferRepository, type MarkdownTransferTarget } from "../persistence/markdownTransferRepository";
+import type { DocumentSnapshot } from "../persistence/documentRepository";
 
 interface DocumentEditorProps {
   activities: WorkspaceActivity[];
@@ -60,6 +61,7 @@ interface DocumentEditorProps {
   workspaceId: string;
   titleFocusRequest: number;
   onAddAfter: (blockId: string, type?: BlockType) => void;
+  onAiTaskCommitted?: (snapshot: DocumentSnapshot) => void;
   onPrepareAiGeneration?: () => Promise<AiGenerationBaseline | null>;
   onBlockSelectionAction?: (action: BlockSelectionToolbarAction, blockIds: string[]) => boolean;
   onBlockSelectionTypeChange?: (type: BlockType, blockIds: string[]) => boolean;
@@ -108,6 +110,7 @@ export function DocumentEditor({
   workspaceId,
   titleFocusRequest,
   onAddAfter,
+  onAiTaskCommitted,
   onPrepareAiGeneration,
   onBlockSelectionAction,
   onBlockSelectionTypeChange,
@@ -441,14 +444,23 @@ export function DocumentEditor({
           onClose={() => setIsContextOpen(false)}
         />
         <AiTextToolsPanel
+          document={document}
           documentId={document.id}
           isOpen={isAiOpen}
+          isReadOnly={isReadOnly}
           onApplyResult={applyAiResult}
           onClose={() => setIsAiOpen(false)}
           onPrepareGeneration={onPrepareAiGeneration}
           onReplaceCurrentSelection={replaceCurrentAiSelection}
+          onTaskCommitted={onAiTaskCommitted ? (snapshot) => {
+            const existingBlockIds = new Set(documentRef.current.blocks.map((block) => block.id));
+            const firstCreated = snapshot.document.blocks.find((block) => !existingBlockIds.has(block.id));
+            if (firstCreated) setFocusBlockId(firstCreated.id);
+            onAiTaskCommitted(snapshot);
+          } : undefined}
           selection={aiSelection}
           workspaceId={workspaceId}
+          workspaceMembers={workspaceMembers}
         />
         <BlockSelectionToolbar
           anchor={blockSelectionAnchor}

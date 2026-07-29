@@ -118,6 +118,7 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
         onDuplicateDocument={mode === "database" ? session.duplicateDocument : undefined}
         onManageWorkspaces={openManager}
         onMarkdownImported={mode === "database" ? session.reload : undefined}
+        onAiTaskCommitted={mode === "database" ? session.installRemoteDocumentSnapshot : undefined}
         onOpenInvites={mode === "database" ? () => setIsInvitationsOpen(true) : undefined}
         onSignOut={onSignOut}
         onWorkspaceChange={session.updateContent}

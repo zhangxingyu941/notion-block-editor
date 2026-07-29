@@ -64,6 +64,7 @@ import {
   updateActiveDocument,
 } from "../model/workspaceOperations";
 import { loadWorkspaceMembers } from "../persistence/workspaceMemberRepository";
+import type { DocumentSnapshot } from "../persistence/documentRepository";
 import { pasteBlockClipboard } from "../persistence/blockClipboardRepository";
 import type {
   DatabaseWorkspaceMember,
@@ -114,6 +115,7 @@ interface EditorPageProps {
   onDeleteDocument?: (documentId: string) => Promise<void> | void;
   onDuplicateDocument?: (documentId: string) => Promise<void> | void;
   onManageWorkspaces: () => void;
+  onAiTaskCommitted?: (snapshot: DocumentSnapshot) => void;
   onMarkdownImported?: () => Promise<void> | void;
   onOpenInvites?: () => void;
   onPrepareAiGeneration?: () => Promise<AiGenerationBaseline | null>;
@@ -137,6 +139,7 @@ export function EditorPage({
   onDeleteDocument,
   onDuplicateDocument,
   onManageWorkspaces,
+  onAiTaskCommitted,
   onMarkdownImported,
   onOpenInvites,
   onPrepareAiGeneration,
@@ -792,6 +795,7 @@ export function EditorPage({
         isReadOnly={!canWriteActiveDocument}
         markdownTarget={markdownTarget}
         onOpenInvites={onOpenInvites}
+        onAiTaskCommitted={onAiTaskCommitted}
         onPrepareAiGeneration={onPrepareAiGeneration}
         onSignOut={onSignOut}
         onAddAfter={handleAddAfter}
