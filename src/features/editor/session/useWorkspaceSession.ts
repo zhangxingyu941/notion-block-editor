@@ -20,7 +20,7 @@ import {
   duplicateWorkspaceDocument,
   type CreateWorkspaceDocumentInput,
 } from "../model/workspaceOperations";
-import type { DocumentRepository } from "../persistence/documentRepository";
+import type { DocumentRepository, DocumentSnapshot } from "../persistence/documentRepository";
 import type { WorkspaceRepository } from "../persistence/workspaceRepository";
 import type { AiGenerationBaseline } from "../ai/aiTextSelection";
 
@@ -42,6 +42,7 @@ export interface WorkspaceSessionController {
   isTransitioning: boolean;
   updateContent(updater: (current: EditorWorkspace) => EditorWorkspace): void;
   flushSave(): Promise<void>;
+  installRemoteDocumentSnapshot(snapshot: DocumentSnapshot): void;
   prepareAiGeneration(): Promise<AiGenerationBaseline | null>;
   runServerTransition(
     operation: () => Promise<WorkspaceTransitionResponse>,
@@ -272,6 +273,33 @@ export function useWorkspaceSession(
     }
     return { documentRevision, documentUpdatedAt: document.updatedAt };
   }, [flushSave]);
+
+  const installRemoteDocumentSnapshot = useCallback((saved: DocumentSnapshot) => {
+    clearSaveTimer();
+    const current = currentRef.current;
+    if (!current || !current.canWrite || current.content.activeDocumentId !== saved.document.id) {
+      return;
+    }
+
+    const content = replaceWorkspaceDocument(current.content, saved.document);
+    const documentRevisions = {
+      ...current.documentRevisions,
+      [saved.document.id]: saved.revision,
+    };
+    currentRef.current = {
+      ...current,
+      content,
+      documentRevisions,
+      savedRevision: current.revision,
+    };
+    if (mountedRef.current) {
+      setSnapshot((currentSnapshot) => currentSnapshot?.summary.id === current.workspaceId
+        ? { ...currentSnapshot, content, documentRevisions }
+        : currentSnapshot);
+      setSaveStatus(repository.target);
+      setError("");
+    }
+  }, [clearSaveTimer, repository.target]);
 
   const scheduleSave = useCallback(() => {
     clearSaveTimer();
@@ -687,6 +715,7 @@ export function useWorkspaceSession(
     isTransitioning,
     updateContent,
     flushSave,
+    installRemoteDocumentSnapshot,
     prepareAiGeneration,
     runServerTransition,
     createDocument,

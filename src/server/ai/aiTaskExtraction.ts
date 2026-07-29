@@ -254,7 +254,7 @@ export function validateTaskResult(
   });
 }
 
-function isAiTaskSource(value: unknown): value is AiTaskSource {
+export function isAiTaskSource(value: unknown): value is AiTaskSource {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   if (value.kind === "document") {
     return hasOnlyKeys(value, ["kind", "documentHash"])
