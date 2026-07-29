@@ -1,5 +1,7 @@
 import "dotenv/config";
 import { Buffer } from "node:buffer";
+import { AiQuotaCleanupScheduler } from "../src/server/ai/aiQuotaCleanup";
+import { PostgresAiQuotaStore } from "../src/server/ai/postgresAiQuotaStore";
 import { BackgroundJobPayloadCipher } from "../src/server/backgroundJobPayloadCipher";
 import {
   BackgroundJobWorker,
@@ -28,6 +30,14 @@ new URL(appUrl);
 
 const pool = createDatabasePool();
 const queue = new PostgresBackgroundJobQueue(pool);
+const aiQuotaCleanup = new AiQuotaCleanupScheduler({
+  logger: {
+    error(event, details) {
+      console.error(JSON.stringify({ event, ...details }));
+    },
+  },
+  quota: new PostgresAiQuotaStore(pool),
+});
 const workerMetrics = createWorkerMetrics({
   queue,
   registeredJobTypes: new Set([WORKSPACE_INVITE_DELIVERY_JOB_TYPE]),
@@ -63,7 +73,7 @@ let shuttingDown = false;
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
-  await worker.stop();
+  await Promise.all([worker.stop(), aiQuotaCleanup.stop()]);
   await metricsServer.close();
   await pool.end();
 }
@@ -72,4 +82,5 @@ process.once("SIGINT", () => void shutdown());
 process.once("SIGTERM", () => void shutdown());
 
 console.log(`background job worker started: ${worker.workerId}`);
+await aiQuotaCleanup.start();
 await worker.start();

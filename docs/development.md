@@ -47,6 +47,49 @@ Web 默认监听 `http://localhost:3000`，协同服务默认监听 `ws://localh
 
 启动前运行 `pnpm db:smoke`。若出现 `ECONNREFUSED 127.0.0.1:5432`，先启动 PostgreSQL；若出现 `database "nexus" does not exist`，先运行 `pnpm db:migrate`。
 
+### 本地 AI 基础设施
+
+M10.1 只提供服务端 AI 基础设施、能力查询和运行取消 API，尚未开放文本改写、任务提取或文档问答的最终用户入口。浏览器不得直接连接 Provider；`AI_API_KEY`、Provider 地址、模型名和内部提示词只允许 Web 服务端读取。
+
+启动确定性 OpenAI 兼容假服务：
+
+```bash
+pnpm dev:ai-fake
+```
+
+假服务默认监听 `http://127.0.0.1:4010/v1`。本地 `.env` 可使用以下配置，再重启 Web：
+
+```dotenv
+AI_ENABLED=true
+AI_BASE_URL=http://127.0.0.1:4010/v1
+AI_API_KEY=fake-local-key
+AI_CHAT_MODEL=fake-chat
+AI_EMBEDDING_MODEL=fake-embedding
+```
+
+也可以只用 Compose profile 启动假服务；它仅绑定宿主机回环地址，普通 `docker compose up` 不会启动它：
+
+```bash
+docker compose --profile ai-fake up -d --build ai-fake
+docker compose logs -f ai-fake
+```
+
+把场景标记放入 chat message 或 embedding input 即可复现固定行为：
+
+| 标记 | 行为 |
+|---|---|
+| `[scenario:stream]` | 返回确定性 SSE 文本和 usage，默认流式请求也使用此行为 |
+| `[scenario:json]` | 按请求中的 JSON Schema 基础子集生成确定性结构化结果 |
+| `[scenario:slow]` | 延迟 1.5 秒，可用 `AbortSignal` 中断 |
+| `[scenario:provider-error]` | 返回固定 `503` Provider 错误 |
+| `[scenario:malformed]` 或 `[scenario:protocol-error]` | 返回损坏的 SSE/JSON 协议数据 |
+
+假 Provider 的结构化输出支持 M10.3 计划使用的基础类型、`properties`、`items`、`enum`、`const`、`oneOf` 和 `anyOf`。它不实现完整 JSON Schema 规范，例如 `$ref`、`allOf`、`minimum`、`minLength`、`pattern`、`format` 和 `minItems` 约束；新增任务提取 schema 时必须补对应契约测试。
+
+`POST /v1/embeddings` 为每个输入返回稳定的 1536 维向量。相同请求的响应字节完全一致；日志只记录场景和请求计数，不记录输入正文。假服务只用于本地、测试和镜像 smoke test，不得作为生产 Provider。
+
+后台 worker 启动后立即释放一批过期 AI 配额预留，之后每 60 秒最多处理 100 条。停止 worker 会取消后续调度并等待当前清理结束；每条 run 使用独立事务，多个 worker 通过 PostgreSQL `FOR UPDATE SKIP LOCKED` 分摊清理。
+
 ### 完整 Docker Compose
 
 完整 Compose 同时运行 PostgreSQL、Redis、迁移、Web、后台 worker、协同服务、Prometheus 和 Grafana，适合验收或接近生产的本地测试。首次启动前必须在 `.env` 中为 `METRICS_TOKEN` 和 `GRAFANA_ADMIN_PASSWORD` 分别生成高熵随机值：
@@ -104,6 +147,7 @@ curl --fail -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:3000/api/
 - `Nexus / Web 明细`：路由流量与延迟、连接池、进程资源和对象存储。
 - `Nexus / Worker 明细`：队列状态、任务结果、领取失败和进程资源。
 - `Nexus / Collaboration 明细`：连接、房间、Yjs 写入和 Redis 操作。
+- `Nexus / AI 工作台`：AI 请求率、失败率、P95 总时延、P95 首 Token、Token 消耗和活动流。
 
 若面板显示 `No data`，先运行 `docker compose ps` 确认 `web`、`worker`、`collaboration`、`prometheus` 和 `grafana` 均为健康状态，再在 Grafana 数据源页面检查 Prometheus。Prometheus 首次抓取最多需要约 15 秒。常用查询：
 
@@ -111,6 +155,7 @@ curl --fail -H "Authorization: Bearer $METRICS_TOKEN" http://127.0.0.1:3000/api/
 histogram_quantile(0.95, sum by (le) (rate(nexus_http_request_duration_seconds_bucket[5m])))
 sum(nexus_background_jobs_queued{status="pending"})
 sum(rate(nexus_redis_operations_total{result="failure"}[5m])) by (operation)
+sum(rate(nexus_ai_requests_total[5m])) by (operation, outcome)
 ```
 
 ## 环境变量要点
@@ -127,5 +172,14 @@ sum(rate(nexus_redis_operations_total{result="failure"}[5m])) by (operation)
 | `NEXT_PUBLIC_COLLABORATION_URL` | 浏览器连接协同服务的 WebSocket 地址 |
 | `BACKGROUND_JOB_CONCURRENCY` | 单个后台 worker 同时处理的任务数，默认 `4` |
 | `SMTP_*` | 本地可使用真实 SMTP；E2E 可使用 `AUTH_MAIL_CAPTURE_FILE` 捕获邮件 |
+| `AI_ENABLED` | AI 总开关，默认 `false`；其余必需配置不完整时仍保持关闭 |
+| `AI_BASE_URL` | OpenAI 兼容 `/v1` 地址；本地仅允许回环或内部服务 HTTP |
+| `AI_API_KEY` | 仅服务端使用的 Provider 密钥，假服务可填写任意非空测试值 |
+| `AI_CHAT_MODEL` / `AI_EMBEDDING_MODEL` | 服务端固定模型名，不接受浏览器覆盖 |
+| `AI_REQUEST_TIMEOUT_MS` | Provider 请求超时，默认 `60000` 毫秒 |
+| `AI_MAX_INPUT_CHARS` / `AI_MAX_OUTPUT_TOKENS` | 单次输入/输出上限，默认 `50000` 字符和 `2048` Token |
+| `AI_MAX_CONCURRENT_STREAMS_PER_USER` / `AI_REQUESTS_PER_MINUTE_PER_USER` | 用户并发流/每分钟请求限制，默认 `2` / `10` |
+| `AI_DAILY_TOKENS_PER_USER` / `AI_DAILY_TOKENS_PER_WORKSPACE` | 用户/工作区每日 Token 上限，默认 `100000` / `1000000` |
+| `AI_FAKE_PORT` | 本地假 Provider 端口或 Compose 回环发布端口，默认 `4010` |
 
 完整变量说明与生产约束请查看[生产部署](deployment.md)。

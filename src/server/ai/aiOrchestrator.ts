@@ -104,8 +104,12 @@ export class AiOrchestrator {
       if (!created.created) {
         if (isTerminal(run.status)) {
           yield runEvent(run);
-          yield { type: "done" };
-          this.metrics.request(request.operation, "success", elapsedSeconds(this.now(), now));
+          yield terminalEvent(run);
+          this.metrics.request(
+            request.operation,
+            terminalMetricOutcome(run.status),
+            elapsedSeconds(this.now(), now),
+          );
           requestRecorded = true;
           return;
         }
@@ -126,13 +130,31 @@ export class AiOrchestrator {
         userLimit: this.config.limits.dailyTokensPerUser,
         workspaceLimit: this.config.limits.dailyTokensPerWorkspace,
       });
-      run = await this.runStore.markRunning(run.id);
+      run = await this.runStore.markRunning(
+        run.id,
+        this.now() + this.config.requestTimeoutMs + 60_000,
+      );
+      if (isTerminal(run.status)) {
+        yield runEvent(run);
+        yield terminalEvent(run);
+        this.metrics.request(
+          request.operation,
+          terminalMetricOutcome(run.status),
+          elapsedSeconds(this.now(), now),
+        );
+        requestRecorded = true;
+        return;
+      }
+      await lease.refresh();
       registration = this.cancellationRegistry.register(run.id, externalSignal);
       this.metrics.activeStreams.inc();
       activeStreamRecorded = true;
 
       yield runEvent(run);
       streamStarted = true;
+      if (registration.signal.aborted) {
+        throw registration.signal.reason ?? new AiRunCancelledError();
+      }
       providerStarted = true;
       for await (const chunk of this.provider.streamText({
         maxOutputTokens: request.maxOutputTokens,
@@ -157,13 +179,17 @@ export class AiOrchestrator {
         inputTokens: estimateTokens(request.system + request.user),
         outputTokens: estimateTokens(emittedText),
       };
-      await this.quota.settle({
+      const settled = await this.quota.settle({
         finishedAt: this.now(),
         inputTokens: usage.inputTokens,
         outputTokens: usage.outputTokens,
         runId: run.id,
         status: "succeeded",
       });
+      if (settled.status === "cancelled") throw new AiRunCancelledError();
+      if (settled.status !== "succeeded") {
+        throw new AiDomainError(settled.errorCode ?? "provider_unavailable");
+      }
       this.metrics.tokens(request.operation, "input", usage.inputTokens);
       this.metrics.tokens(request.operation, "output", usage.outputTokens);
       this.metrics.request(request.operation, "success", elapsedSeconds(this.now(), now));
@@ -266,6 +292,22 @@ function metricOutcome(cancelled: boolean, code: AiErrorCode): AiRequestOutcome 
   if (cancelled) return "cancelled";
   if (code === "rate_limited" || code === "quota_exhausted") return code;
   return "failed";
+}
+
+function terminalMetricOutcome(status: AiRun["status"]): AiRequestOutcome {
+  if (status === "succeeded") return "success";
+  if (status === "cancelled") return "cancelled";
+  return "failed";
+}
+
+function terminalEvent(run: AiRun): AiStreamEvent {
+  if (run.status === "succeeded") return { type: "done" };
+  const error = new AiDomainError(
+    run.status === "failed" && run.errorCode
+      ? run.errorCode
+      : "provider_unavailable",
+  );
+  return { code: error.code, retryable: error.retryable, type: "error" };
 }
 
 const NOOP_AI_METRICS: AiMetrics = {

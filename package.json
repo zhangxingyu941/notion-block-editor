@@ -6,6 +6,7 @@
   "packageManager": "pnpm@10.12.1",
   "scripts": {
     "dev": "next dev",
+    "dev:ai-fake": "tsx scripts/fake-ai-provider.ts",
     "dev:collab": "node scripts/dev-collab.mjs",
     "dev:fullstack": "node scripts/dev-fullstack.mjs",
     "dev:worker": "tsx scripts/background-worker.ts",

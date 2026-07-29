@@ -39,7 +39,7 @@ export interface CreateAiRunInput {
 export interface AiRunStore {
   createRun(input: CreateAiRunInput): Promise<{ created: boolean; run: AiRun }>;
   getOwnedRun(userId: string, runId: string): Promise<AiRun | null>;
-  markRunning(runId: string): Promise<AiRun>;
+  markRunning(runId: string, expiresAt: number): Promise<AiRun>;
 }
 
 export class PostgresAiRunStore implements AiRunStore {
@@ -104,13 +104,16 @@ export class PostgresAiRunStore implements AiRunStore {
     return result.rows[0] ? mapRun(result.rows[0]) : null;
   }
 
-  async markRunning(runId: string) {
+  async markRunning(runId: string, expiresAt: number) {
+    if (!Number.isSafeInteger(expiresAt)) {
+      throw new Error("AI run expiry must be a safe integer");
+    }
     const updated = await this.pool.query(
       `UPDATE ai_generation_runs
-       SET status = 'running'
+       SET status = 'running', expires_at = $2
        WHERE id = $1 AND status = 'reserved'
        RETURNING *`,
-      [runId],
+      [runId, expiresAt],
     );
     if (updated.rows[0]) return mapRun(updated.rows[0]);
     const current = await this.pool.query(

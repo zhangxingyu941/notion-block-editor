@@ -48,4 +48,46 @@ describeWithPostgres("PostgresAiQuotaStore PostgreSQL concurrency", () => {
     await expect(quota.usage("workspace", "workspace-1", "2026-07-29"))
       .resolves.toMatchObject({ reservedTokens: 70 });
   });
+
+  it("lets multiple cleanup workers release different expired reservations", async () => {
+    const context = await createPostgresIntegrationContext();
+    close = context.close;
+    const runs = new PostgresAiRunStore(context.pool);
+    const firstWorker = new PostgresAiQuotaStore(context.pool);
+    const secondWorker = new PostgresAiQuotaStore(context.pool);
+    const now = Date.UTC(2026, 6, 29, 12);
+    for (const index of [1, 2, 3, 4]) {
+      await runs.createRun({
+        expiresAt: now + 1_000,
+        idempotencyKey: `cleanup-key-${index}`,
+        modelId: "chat-test",
+        operation: "rewrite",
+        requestHash: `cleanup-request-${index}`,
+        runId: `cleanup-run-${index}`,
+        startedAt: now,
+        userId: "cleanup-user",
+        workspaceId: "cleanup-workspace",
+      });
+      await firstWorker.reserve({
+        now,
+        runId: `cleanup-run-${index}`,
+        tokens: 10,
+        userLimit: 100,
+        workspaceLimit: 100,
+      });
+    }
+
+    const released = await Promise.all([
+      firstWorker.releaseExpired(now + 2_000, 2),
+      secondWorker.releaseExpired(now + 2_000, 2),
+    ]);
+
+    expect(released.sort()).toEqual([2, 2]);
+    await expect(firstWorker.usage("user", "cleanup-user", "2026-07-29"))
+      .resolves.toMatchObject({ reservedTokens: 0 });
+    for (const index of [1, 2, 3, 4]) {
+      await expect(runs.getOwnedRun("cleanup-user", `cleanup-run-${index}`))
+        .resolves.toMatchObject({ status: "cancelled" });
+    }
+  });
 });

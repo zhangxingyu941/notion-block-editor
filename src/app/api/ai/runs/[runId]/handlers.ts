@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { AiDomainError, aiErrorResponse } from "@/server/ai/aiErrors";
 import type { AiRunCancellationRegistry } from "@/server/ai/aiRunCancellationRegistry";
+import type { AiQuotaStore } from "@/server/ai/postgresAiQuotaStore";
 import type { PostgresAiRunStore } from "@/server/ai/postgresAiRunStore";
 import type { PostgresAuthStore } from "@/server/postgresAuthStore";
 import { getSessionToken } from "@/server/sessionCookie";
@@ -8,12 +9,14 @@ import { getSessionToken } from "@/server/sessionCookie";
 interface AiRunHandlerDependencies {
   authStore: Pick<PostgresAuthStore, "getUserBySessionToken">;
   cancellationRegistry: Pick<AiRunCancellationRegistry, "cancel">;
+  quotaStore: Pick<AiQuotaStore, "settle">;
   runStore: Pick<PostgresAiRunStore, "getOwnedRun">;
 }
 
 export function createAiRunHandlers({
   authStore,
   cancellationRegistry,
+  quotaStore,
   runStore,
 }: AiRunHandlerDependencies) {
   return {
@@ -26,10 +29,16 @@ export function createAiRunHandlers({
       if (isTerminal(run.status)) {
         return NextResponse.json({ runId: run.id, status: run.status });
       }
-      const cancelled = cancellationRegistry.cancel(run.id);
-      return NextResponse.json({
+      cancellationRegistry.cancel(run.id);
+      const settled = await quotaStore.settle({
+        inputTokens: 0,
+        outputTokens: 0,
         runId: run.id,
-        status: cancelled ? "cancelled" : run.status,
+        status: "cancelled",
+      });
+      return NextResponse.json({
+        runId: settled.id,
+        status: settled.status,
       });
     },
   };

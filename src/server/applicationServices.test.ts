@@ -61,5 +61,31 @@ describe("application services", () => {
 
     expect(first.aiOrchestrator).not.toBeNull();
     expect(second.aiCancellationRegistry).toBe(first.aiCancellationRegistry);
+    expect(second.aiAdmissionLimiter).toBe(first.aiAdmissionLimiter);
+  });
+
+  it("does not reuse the AI admission limiter across different Redis settings", () => {
+    const commonEnvironment = {
+      AI_API_KEY: "test-key",
+      AI_BASE_URL: "http://fake-ai:4010/v1",
+      AI_CHAT_MODEL: "chat-test",
+      AI_EMBEDDING_MODEL: "embedding-test",
+      AI_ENABLED: "true",
+      AUTH_HASH_SECRET: "test-hash-secret",
+    };
+    const first = createPostgresServices({} as Pool, {
+      aiEnvironment: {
+        ...commonEnvironment,
+        REDIS_URL: "redis://redis-a:6379",
+      },
+    });
+    const second = createPostgresServices({} as Pool, {
+      aiEnvironment: {
+        ...commonEnvironment,
+        REDIS_URL: "redis://redis-b:6379",
+      },
+    });
+
+    expect(second.aiAdmissionLimiter).not.toBe(first.aiAdmissionLimiter);
   });
 });

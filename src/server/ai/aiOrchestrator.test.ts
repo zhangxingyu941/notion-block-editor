@@ -42,6 +42,16 @@ describe("AiOrchestrator", () => {
     expect(context.quota.reserve.mock.invocationCallOrder[0]).toBeLessThan(
       context.runStore.markRunning.mock.invocationCallOrder[0],
     );
+    expect(context.runStore.markRunning).toHaveBeenCalledWith(
+      "run-generated",
+      62_000,
+    );
+    expect(context.runStore.markRunning.mock.invocationCallOrder[0]).toBeLessThan(
+      context.admission.refresh.mock.invocationCallOrder[0],
+    );
+    expect(context.admission.refresh.mock.invocationCallOrder[0]).toBeLessThan(
+      context.provider.streamText.mock.invocationCallOrder[0],
+    );
     expect(context.quota.settle).toHaveBeenCalledWith(expect.objectContaining({
       inputTokens: 7,
       outputTokens: 3,
@@ -71,6 +81,55 @@ describe("AiOrchestrator", () => {
       status: "failed",
     }));
     expect(context.admission.active).toBe(0);
+  });
+
+  it("does not call the provider when cancellation settles before registration", async () => {
+    const context = createContext({ markRunningStatus: "cancelled" });
+
+    await expect(collect(context.orchestrator.streamText(
+      request(),
+      new AbortController().signal,
+    ))).resolves.toEqual([
+      { operation: "rewrite", runId: "run-generated", type: "run" },
+      { code: "provider_unavailable", retryable: true, type: "error" },
+    ]);
+
+    expect(context.provider.streamText).not.toHaveBeenCalled();
+    expect(context.quota.settle).not.toHaveBeenCalled();
+    expect(context.admission.active).toBe(0);
+  });
+
+  it("honors a process-local cancellation requested before registration", async () => {
+    const context = createContext({ settledStatus: "cancelled" });
+    expect(context.cancellationRegistry.cancel("run-generated")).toBe(false);
+
+    await expect(collect(context.orchestrator.streamText(
+      request(),
+      new AbortController().signal,
+    ))).resolves.toEqual([
+      { operation: "rewrite", runId: "run-generated", type: "run" },
+      { code: "provider_unavailable", retryable: true, type: "error" },
+    ]);
+
+    expect(context.provider.streamText).not.toHaveBeenCalled();
+    expect(context.metrics.request).toHaveBeenCalledWith("rewrite", "cancelled", 0);
+  });
+
+  it("does not report success when persistent cancellation wins final settlement", async () => {
+    const context = createContext({ settledStatus: "cancelled" });
+
+    await expect(collect(context.orchestrator.streamText(
+      request(),
+      new AbortController().signal,
+    ))).resolves.toEqual([
+      { operation: "rewrite", runId: "run-generated", type: "run" },
+      { text: "确定", type: "delta" },
+      { text: "性结果", type: "delta" },
+      { code: "provider_unavailable", retryable: true, type: "error" },
+    ]);
+
+    expect(context.metrics.request).toHaveBeenCalledWith("rewrite", "cancelled", 0);
+    expect(context.metrics.request).not.toHaveBeenCalledWith("rewrite", "success", 0);
   });
 
   it("settles estimated consumed tokens and releases the lease after cancellation", async () => {
@@ -108,6 +167,21 @@ describe("AiOrchestrator", () => {
     expect(context.provider.streamText).not.toHaveBeenCalled();
   });
 
+  it("records the original terminal outcome for an idempotent replay", async () => {
+    const context = createContext({ replayedStatus: "cancelled" });
+
+    await expect(collect(context.orchestrator.streamText(
+      request(),
+      new AbortController().signal,
+    ))).resolves.toEqual([
+      { operation: "rewrite", runId: "run-existing", type: "run" },
+      { code: "provider_unavailable", retryable: true, type: "error" },
+    ]);
+
+    expect(context.metrics.request).toHaveBeenCalledWith("rewrite", "cancelled", 0);
+    expect(context.metrics.request).not.toHaveBeenCalledWith("rewrite", "success", 0);
+  });
+
   it("rejects oversized input before creating a run", async () => {
     const context = createContext();
 
@@ -121,46 +195,62 @@ describe("AiOrchestrator", () => {
   });
 });
 
-function createContext(options: { cancelledProvider?: boolean; replayed?: boolean } = {}) {
+function createContext(options: {
+  cancelledProvider?: boolean;
+  markRunningStatus?: "running" | "cancelled";
+  replayed?: boolean;
+  replayedStatus?: "succeeded" | "cancelled" | "failed";
+  settledStatus?: "succeeded" | "cancelled" | "failed";
+} = {}) {
+  const replayed = options.replayed === true || options.replayedStatus !== undefined;
+  const replayedStatus = options.replayedStatus ?? "succeeded";
   const terminalRun = {
     errorCode: null,
     expiresAt: 2000,
-    finishedAt: options.replayed ? 1500 : null,
-    id: options.replayed ? "run-existing" : "run-generated",
-    inputTokens: options.replayed ? 7 : 0,
+    finishedAt: replayed ? 1500 : null,
+    id: replayed ? "run-existing" : "run-generated",
+    inputTokens: replayed ? 7 : 0,
     modelId: "chat-test",
     operation: "rewrite" as const,
-    outputTokens: options.replayed ? 3 : 0,
+    outputTokens: replayed ? 3 : 0,
     requestHash: "request-hash",
     reservedTokens: 0,
     sourceBlockId: null,
     sourceDocumentId: null,
     startedAt: 1000,
-    status: options.replayed ? "succeeded" as const : "reserved" as const,
+    status: replayed ? replayedStatus : "reserved" as const,
     userId: "user-1",
     workspaceId: "workspace-1",
   };
   const runStore = {
     createRun: vi.fn().mockResolvedValue({
-      created: !options.replayed,
+      created: !replayed,
       run: terminalRun,
     }),
     getOwnedRun: vi.fn(),
-    markRunning: vi.fn().mockResolvedValue({ ...terminalRun, status: "running" }),
+    markRunning: vi.fn().mockResolvedValue({
+      ...terminalRun,
+      status: options.markRunningStatus ?? "running",
+    }),
   };
   const quota = {
     releaseExpired: vi.fn(),
     remainingUserTokens: vi.fn(),
     reserve: vi.fn().mockResolvedValue(undefined),
-    settle: vi.fn().mockResolvedValue({ ...terminalRun, status: "succeeded" }),
+    settle: vi.fn().mockResolvedValue({
+      ...terminalRun,
+      status: options.settledStatus ?? "succeeded",
+    }),
     usage: vi.fn(),
   };
   const admission = {
     active: 0,
+    refresh: vi.fn(),
     acquire: vi.fn(async () => {
       admission.active += 1;
       let released = false;
       return {
+        refresh: admission.refresh,
         async release() {
           if (released) return;
           released = true;
@@ -185,9 +275,10 @@ function createContext(options: { cancelledProvider?: boolean; replayed?: boolea
     request: vi.fn(),
     tokens: vi.fn(),
   };
+  const cancellationRegistry = new AiRunCancellationRegistry();
   const orchestrator = new AiOrchestrator({
     admission,
-    cancellationRegistry: new AiRunCancellationRegistry(),
+    cancellationRegistry,
     config,
     createRunId: () => "run-generated",
     metrics,
@@ -196,7 +287,15 @@ function createContext(options: { cancelledProvider?: boolean; replayed?: boolea
     quota,
     runStore,
   });
-  return { admission, metrics, orchestrator, provider, quota, runStore };
+  return {
+    admission,
+    cancellationRegistry,
+    metrics,
+    orchestrator,
+    provider,
+    quota,
+    runStore,
+  };
 }
 
 function request() {

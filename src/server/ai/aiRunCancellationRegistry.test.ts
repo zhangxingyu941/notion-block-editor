@@ -33,6 +33,19 @@ describe("AiRunCancellationRegistry", () => {
     expect(registration.signal.reason).toBe(reason);
   });
 
+  it("applies a cancellation requested before the run registers", () => {
+    const registry = new AiRunCancellationRegistry();
+
+    expect(registry.cancel("run-pending")).toBe(false);
+    const registration = registry.register(
+      "run-pending",
+      new AbortController().signal,
+    );
+
+    expect(registration.signal.aborted).toBe(true);
+    expect(registration.signal.reason).toBeInstanceOf(AiRunCancelledError);
+  });
+
   it("rejects two active registrations for the same run", () => {
     const registry = new AiRunCancellationRegistry();
     registry.register("run-1", new AbortController().signal);

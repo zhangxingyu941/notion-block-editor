@@ -133,6 +133,14 @@ export class PostgresAiQuotaStore implements AiQuotaStore {
     if (!Number.isSafeInteger(limit) || limit <= 0) {
       throw new Error("AI quota cleanup limit must be a positive integer");
     }
+    let released = 0;
+    while (released < limit && await this.releaseNextExpired(now)) {
+      released += 1;
+    }
+    return released;
+  }
+
+  private async releaseNextExpired(now: number) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -140,21 +148,24 @@ export class PostgresAiQuotaStore implements AiQuotaStore {
         `SELECT * FROM ai_generation_runs
          WHERE status IN ('reserved', 'running') AND expires_at <= $1
          ORDER BY expires_at ASC, id ASC
-         LIMIT $2
-         FOR UPDATE`,
-        [now, limit],
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED`,
+        [now],
       );
-      for (const row of result.rows) {
-        await settleLockedRun(client, mapRun(row), {
-          finishedAt: now,
-          inputTokens: 0,
-          outputTokens: 0,
-          runId: String(row.id),
-          status: "cancelled",
-        });
+      const row = result.rows[0];
+      if (!row) {
+        await client.query("COMMIT");
+        return false;
       }
+      await settleLockedRun(client, mapRun(row), {
+        finishedAt: now,
+        inputTokens: 0,
+        outputTokens: 0,
+        runId: String(row.id),
+        status: "cancelled",
+      });
       await client.query("COMMIT");
-      return result.rows.length;
+      return true;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;

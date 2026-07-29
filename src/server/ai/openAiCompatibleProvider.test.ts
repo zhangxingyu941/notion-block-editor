@@ -70,6 +70,75 @@ describe("OpenAiCompatibleProvider", () => {
     ]);
   });
 
+  it("rejects an empty SSE response", async () => {
+    const server = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end();
+    });
+    const provider = new OpenAiCompatibleProvider(configFor(server.url));
+
+    await expect(collect(provider.streamText(
+      textInput,
+      new AbortController().signal,
+    ))).rejects.toMatchObject({ code: "provider_unavailable" });
+  });
+
+  it("rejects an SSE response without a valid stream frame", async () => {
+    const server = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end("data: {}\n\ndata: [DONE]\n\n");
+    });
+    const provider = new OpenAiCompatibleProvider(configFor(server.url));
+
+    await expect(collect(provider.streamText(
+      textInput,
+      new AbortController().signal,
+    ))).rejects.toMatchObject({ code: "provider_unavailable" });
+  });
+
+  it("rejects a text stream truncated before the done frame", async () => {
+    const server = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n");
+    });
+    const provider = new OpenAiCompatibleProvider(configFor(server.url));
+
+    await expect(collect(provider.streamText(
+      textInput,
+      new AbortController().signal,
+    ))).rejects.toMatchObject({ code: "provider_unavailable" });
+  });
+
+  it("rejects a usage stream truncated before the done frame", async () => {
+    const server = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\n");
+    });
+    const provider = new OpenAiCompatibleProvider(configFor(server.url));
+
+    await expect(collect(provider.streamText(
+      textInput,
+      new AbortController().signal,
+    ))).rejects.toMatchObject({ code: "provider_unavailable" });
+  });
+
+  it("rejects a usage frame that also contains text choices", async () => {
+    const server = await startServer((_request, response) => {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"lost\"}}],"
+          + "\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1}}\n\n"
+          + "data: [DONE]\n\n",
+      );
+    });
+    const provider = new OpenAiCompatibleProvider(configFor(server.url));
+
+    await expect(collect(provider.streamText(
+      textInput,
+      new AbortController().signal,
+    ))).rejects.toMatchObject({ code: "provider_unavailable" });
+  });
+
   it("requests and validates a JSON schema response", async () => {
     const server = await startServer((_request, response) => {
       json(response, 200, {

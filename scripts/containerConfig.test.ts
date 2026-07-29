@@ -5,15 +5,18 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
 describe("container configuration", () => {
-  it("defines healthy PostgreSQL, Redis, migration, web, worker, and collaboration services", async () => {
+  it("defines healthy application services and an opt-in fake AI provider", async () => {
     const source = await readText("docker-compose.yml");
     const compose = parse(source) as {
       services?: Record<string, {
         build?: { target?: string };
+        command?: string[];
         depends_on?: Record<string, { condition?: string }>;
         environment?: Record<string, unknown>;
+        expose?: string[];
         healthcheck?: unknown;
         ports?: string[];
+        profiles?: string[];
         volumes?: string[];
       }>;
       volumes?: Record<string, unknown>;
@@ -21,6 +24,7 @@ describe("container configuration", () => {
     const services = compose?.services ?? {};
 
     expect(Object.keys(services).sort()).toEqual([
+      "ai-fake",
       "collaboration",
       "grafana",
       "migrate",
@@ -40,6 +44,19 @@ describe("container configuration", () => {
     ]) {
       expect(services[serviceName]?.healthcheck).toBeDefined();
     }
+    expect(services["ai-fake"]?.healthcheck).toBeDefined();
+    expect(services["ai-fake"]?.profiles).toEqual(["ai-fake"]);
+    expect(services["ai-fake"]?.build?.target).toBe("migration");
+    expect(services["ai-fake"]?.command).toEqual([
+      "pnpm",
+      "dev:ai-fake",
+      "0.0.0.0",
+    ]);
+    expect(services["ai-fake"]?.environment?.AI_FAKE_PORT).toBe(4010);
+    expect(services["ai-fake"]?.expose).toEqual(["4010"]);
+    expect(services["ai-fake"]?.ports).toEqual([
+      "127.0.0.1:${AI_FAKE_PORT:-4010}:4010",
+    ]);
     expect(services.migrate?.depends_on?.postgres?.condition).toBe("service_healthy");
     expect(services.migrate?.depends_on?.redis?.condition).toBe("service_healthy");
     expect(services.web?.depends_on?.migrate?.condition).toBe("service_completed_successfully");
@@ -47,6 +64,11 @@ describe("container configuration", () => {
       .toBe("${METRICS_TOKEN:?Set METRICS_TOKEN}");
     expect(services.web?.environment?.AUTH_TRUST_PROXY)
       .toBe("${AUTH_TRUST_PROXY:-false}");
+    expect(services.web?.environment?.AI_ENABLED).toBe("${AI_ENABLED:-false}");
+    expect(services.web?.environment?.AI_BASE_URL).toBe("${AI_BASE_URL:-}");
+    expect(services.web?.environment?.AI_API_KEY).toBe("${AI_API_KEY:-}");
+    expect(services.web?.environment?.AI_REQUEST_TIMEOUT_MS)
+      .toBe("${AI_REQUEST_TIMEOUT_MS:-60000}");
     expect(services.worker?.build?.target).toBe("worker");
     expect(services.worker?.depends_on?.migrate?.condition).toBe("service_completed_successfully");
     expect(services.worker?.depends_on?.postgres?.condition).toBe("service_healthy");
@@ -103,6 +125,8 @@ describe("container configuration", () => {
     expect(packageJson.packageManager).toBe("pnpm@10.12.1");
     expect(packageJson.scripts?.worker).toBe("tsx scripts/background-worker.ts");
     expect(packageJson.scripts?.["dev:worker"]).toBe("tsx scripts/background-worker.ts");
+    expect(packageJson.scripts?.["dev:ai-fake"])
+      .toBe("tsx scripts/fake-ai-provider.ts");
   });
 
   it("documents a private metrics token", async () => {
@@ -114,9 +138,13 @@ describe("container configuration", () => {
     expect(environment).toContain("GRAFANA_PORT=3001");
     expect(environment).toContain("PROMETHEUS_IMAGE=prom/prometheus:v2.55.1");
     expect(environment).toContain("GRAFANA_IMAGE=grafana/grafana:11.4.0");
+    expect(environment).toContain("AI_ENABLED=false");
+    expect(environment).toContain("AI_REQUEST_TIMEOUT_MS=60000");
+    expect(environment).toContain("AI_DAILY_TOKENS_PER_WORKSPACE=1000000");
+    expect(environment).toContain("AI_FAKE_PORT=4010");
   });
 
-  it("provisions protected Prometheus targets and four Grafana dashboards", async () => {
+  it("provisions protected Prometheus targets and five Grafana dashboards", async () => {
     const prometheusSource = await readText(
       "ops/observability/prometheus/prometheus.yml",
     );
@@ -189,6 +217,7 @@ describe("container configuration", () => {
       "nexus-web",
       "nexus-worker",
       "nexus-collaboration",
+      "nexus-ai-workbench",
     ].map(async (uid) => JSON.parse(await readText(
       `ops/observability/grafana/dashboards/${uid}.json`,
     )) as {
@@ -198,6 +227,7 @@ describe("container configuration", () => {
       uid?: string;
     }));
     expect(dashboards.map((dashboard) => dashboard.uid).sort()).toEqual([
+      "nexus-ai-workbench",
       "nexus-collaboration",
       "nexus-overview",
       "nexus-web",

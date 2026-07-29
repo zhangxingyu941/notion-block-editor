@@ -54,14 +54,16 @@ export class OpenAiCompatibleProvider implements AiProvider {
       }, scope.signal);
       if (!response.body) throw new AiDomainError("provider_unavailable");
 
+      let sawValidFrame = false;
       for await (const payload of parseOpenAiSse(response.body)) {
-        if (payload === "[DONE]") return;
-        const frame = parseJson(payload) as OpenAiStreamFrame;
-        const content = frame.choices?.[0]?.delta?.content;
-        if (content !== undefined && typeof content !== "string") {
-          throw new AiDomainError("provider_unavailable");
+        if (payload === "[DONE]") {
+          if (!sawValidFrame) throw new AiDomainError("provider_unavailable");
+          return;
         }
+        const frame = parseJson(payload) as OpenAiStreamFrame;
         const usage = normalizeUsage(frame.usage);
+        const content = readStreamContent(frame, usage !== undefined);
+        sawValidFrame = true;
         if (content || usage) {
           yield {
             text: content ?? "",
@@ -69,6 +71,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           };
         }
       }
+      throw new AiDomainError("provider_unavailable");
     } catch (error) {
       throw mapProviderError(error, scope);
     } finally {
@@ -217,6 +220,27 @@ function readMessageContent(payload: Record<string, unknown>) {
   const content = first?.message?.content;
   if (typeof content !== "string") throw new AiDomainError("invalid_model_output");
   return content;
+}
+
+function readStreamContent(frame: OpenAiStreamFrame, hasUsage: boolean) {
+  if (hasUsage) {
+    if (!Array.isArray(frame.choices) || frame.choices.length !== 0) {
+      throw new AiDomainError("provider_unavailable");
+    }
+    return "";
+  }
+  if (!Array.isArray(frame.choices) || frame.choices.length === 0) {
+    throw new AiDomainError("provider_unavailable");
+  }
+  const first = frame.choices[0];
+  if (!first || !first.delta || typeof first.delta !== "object") {
+    throw new AiDomainError("provider_unavailable");
+  }
+  const content = first.delta.content;
+  if (content !== undefined && typeof content !== "string") {
+    throw new AiDomainError("provider_unavailable");
+  }
+  return content ?? "";
 }
 
 function normalizeUsage(value: unknown): AiUsage | undefined {

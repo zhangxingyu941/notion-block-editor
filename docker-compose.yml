@@ -65,6 +65,18 @@ services:
     init: true
     environment:
       <<: *app-environment
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_CHAT_MODEL: ${AI_CHAT_MODEL:-}
+      AI_DAILY_TOKENS_PER_USER: ${AI_DAILY_TOKENS_PER_USER:-100000}
+      AI_DAILY_TOKENS_PER_WORKSPACE: ${AI_DAILY_TOKENS_PER_WORKSPACE:-1000000}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-}
+      AI_ENABLED: ${AI_ENABLED:-false}
+      AI_MAX_CONCURRENT_STREAMS_PER_USER: ${AI_MAX_CONCURRENT_STREAMS_PER_USER:-2}
+      AI_MAX_INPUT_CHARS: ${AI_MAX_INPUT_CHARS:-50000}
+      AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-2048}
+      AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-60000}
+      AI_REQUESTS_PER_MINUTE_PER_USER: ${AI_REQUESTS_PER_MINUTE_PER_USER:-10}
       AUTH_MAIL_CAPTURE_FILE: ${AUTH_MAIL_CAPTURE_FILE:-}
       AUTH_MAIL_CAPTURE_ALLOW_PRODUCTION: ${AUTH_MAIL_CAPTURE_ALLOW_PRODUCTION:-false}
       APP_URL: ${APP_URL:-http://localhost:3000}
@@ -109,6 +121,35 @@ services:
     volumes:
       - uploads_data:/app/server/data/uploads
       - ${AUTH_CREDENTIAL_PRIVATE_KEY_HOST_FILE:-.secrets/auth-credential-private.pem}:/run/secrets/auth-credential-private.pem:ro
+
+  ai-fake:
+    profiles: ["ai-fake"]
+    build:
+      context: .
+      target: migration
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
+    restart: unless-stopped
+    init: true
+    command: ["pnpm", "dev:ai-fake", "0.0.0.0"]
+    environment:
+      AI_FAKE_PORT: 4010
+    expose:
+      - "4010"
+    ports:
+      - "127.0.0.1:${AI_FAKE_PORT:-4010}:4010"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:4010/v1/embeddings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({input:['health'],model:'fake-embedding'})}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
 
   worker:
     build:

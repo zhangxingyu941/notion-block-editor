@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createPgMemPool } from "../../test/pgMemDatabase";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPgMemTestDatabase } from "../../test/pgMemDatabase";
 import { migrateDatabase } from "../database/migrations";
 import { PostgresAiQuotaStore } from "./postgresAiQuotaStore";
 import { PostgresAiRunStore } from "./postgresAiRunStore";
@@ -14,7 +14,7 @@ describe("PostgresAiQuotaStore", () => {
   let runs: PostgresAiRunStore;
 
   beforeEach(async () => {
-    pool = createPgMemPool();
+    pool = createPgMemTestDatabase({ noAstCoverageCheck: true }).pool;
     await migrateDatabase(pool);
     quota = new PostgresAiQuotaStore(pool);
     runs = new PostgresAiRunStore(pool);
@@ -120,6 +120,64 @@ describe("PostgresAiQuotaStore", () => {
       reservedTokens: 0,
       status: "cancelled",
     });
+  });
+
+  it("skips rows locked by another quota cleanup worker", async () => {
+    const client = {
+      query: vi.fn().mockImplementation((sql: string) => {
+        if (sql.includes("SELECT * FROM ai_generation_runs")) {
+          return { rows: [] };
+        }
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    const cleanup = new PostgresAiQuotaStore({
+      connect: vi.fn().mockResolvedValue(client),
+    } as unknown as Pool);
+
+    await cleanup.releaseExpired(usageNow, 10);
+
+    const select = client.query.mock.calls
+      .map(([sql]) => String(sql))
+      .find((sql) => sql.includes("SELECT * FROM ai_generation_runs"));
+    expect(select).toContain("FOR UPDATE SKIP LOCKED");
+  });
+
+  it("uses a separate transaction for each expired run in the batch", async () => {
+    let connectionIndex = 0;
+    const connect = vi.fn().mockImplementation(async () => {
+      connectionIndex += 1;
+      const row = {
+        error_code: null,
+        expires_at: usageNow - 1,
+        finished_at: null,
+        id: `expired-run-${connectionIndex}`,
+        input_tokens: 0,
+        model_id: "chat-test",
+        operation: "rewrite",
+        output_tokens: 0,
+        request_hash: `request-${connectionIndex}`,
+        reserved_tokens: 0,
+        source_block_id: null,
+        source_document_id: null,
+        started_at: usageNow - 2_000,
+        status: "running",
+        user_id: `user-${connectionIndex}`,
+        workspace_id: "workspace-shared",
+      };
+      return {
+        query: vi.fn().mockImplementation((sql: string) => ({
+          rows: sql.includes("SELECT * FROM ai_generation_runs") ? [row] : [],
+        })),
+        release: vi.fn(),
+      };
+    });
+    const cleanup = new PostgresAiQuotaStore({ connect } as unknown as Pool);
+
+    await expect(cleanup.releaseExpired(usageNow, 2)).resolves.toBe(2);
+
+    expect(connect).toHaveBeenCalledTimes(2);
   });
 
   it("reports remaining settled plus reserved user quota", async () => {

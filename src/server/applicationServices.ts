@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import { getDatabasePool } from "./database/pool";
 import {
@@ -30,11 +31,18 @@ import { AiRunCancellationRegistry } from "./ai/aiRunCancellationRegistry";
 import { OpenAiCompatibleProvider } from "./ai/openAiCompatibleProvider";
 import { PostgresAiQuotaStore } from "./ai/postgresAiQuotaStore";
 import { PostgresAiRunStore } from "./ai/postgresAiRunStore";
-import { createRedisAiAdmissionLimiter } from "./ai/redisAiAdmissionLimiter";
+import {
+  createRedisAiAdmissionLimiter,
+  type AiAdmissionLimiter,
+} from "./ai/redisAiAdmissionLimiter";
 import { getHttpMetrics } from "./httpMetrics";
 
 let workspaceInviteLimiter: WorkspaceInviteRateLimiter | null = null;
 const aiCancellationRegistry = new AiRunCancellationRegistry();
+let aiAdmissionLimiterCache: {
+  fingerprint: string;
+  limiter: AiAdmissionLimiter;
+} | null = null;
 
 interface CreatePostgresServicesOptions {
   aiEnvironment?: Record<string, string | undefined>;
@@ -103,9 +111,10 @@ export function createPostgresServices(
     ? new OpenAiCompatibleProvider(aiConfig)
     : null;
   const aiAdmissionLimiter = aiConfig.enabled
-    ? createRedisAiAdmissionLimiter({
+    ? getAiAdmissionLimiter({
       hashSecret: aiEnvironment.AUTH_HASH_SECRET?.trim()
         || aiConfig.apiKey,
+      leaseTtlMs: aiConfig.requestTimeoutMs + 60_000,
       redisUrl: aiConfig.redisUrl,
     })
     : null;
@@ -149,4 +158,24 @@ export function createPostgresServices(
     workspacePurgeService,
     workspaceStore,
   };
+}
+
+function getAiAdmissionLimiter(input: {
+  hashSecret: string;
+  leaseTtlMs: number;
+  redisUrl: string;
+}) {
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([
+      input.redisUrl,
+      input.hashSecret,
+      input.leaseTtlMs,
+    ]))
+    .digest("hex");
+  if (aiAdmissionLimiterCache?.fingerprint === fingerprint) {
+    return aiAdmissionLimiterCache.limiter;
+  }
+  const limiter = createRedisAiAdmissionLimiter(input);
+  aiAdmissionLimiterCache = { fingerprint, limiter };
+  return limiter;
 }

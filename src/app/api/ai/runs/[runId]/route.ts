@@ -20,6 +20,7 @@ export const DELETE = withApiObservability("/api/ai/runs/[runId]", async (
   return createAiRunHandlers({
     authStore: services.authStore,
     cancellationRegistry: services.aiCancellationRegistry,
+    quotaStore: services.aiQuotaStore,
     runStore: services.aiRunStore,
   }).DELETE(request, runId);
 });

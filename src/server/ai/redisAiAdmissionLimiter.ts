@@ -3,7 +3,7 @@ import { createClient } from "redis";
 import { AiDomainError } from "./aiErrors";
 
 const RATE_WINDOW_MS = 60_000;
-const LEASE_TTL_MS = 120_000;
+const DEFAULT_LEASE_TTL_MS = 120_000;
 const KEY_PREFIX = "nexus:ai-admission:";
 
 const ACQUIRE_SCRIPT = `
@@ -31,6 +31,17 @@ const RELEASE_SCRIPT = `
 return redis.call('ZREM', KEYS[1], ARGV[1])
 `;
 
+const REFRESH_SCRIPT = `
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+local existing = redis.call('ZSCORE', KEYS[1], ARGV[3])
+if not existing and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[5]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[2], ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ARGV[4])
+return 1
+`;
+
 export interface AiAdmissionInput {
   maxConcurrentStreams: number;
   requestsPerMinute: number;
@@ -39,6 +50,7 @@ export interface AiAdmissionInput {
 }
 
 export interface AiAdmissionLease {
+  refresh(): Promise<void>;
   release(): Promise<void>;
 }
 
@@ -55,14 +67,27 @@ export interface RedisAiAdmissionClient {
   ): Promise<unknown>;
 }
 
+interface RedisAiAdmissionLimiterOptions {
+  leaseTtlMs?: number;
+  now?: () => number;
+}
+
 export class RedisAiAdmissionLimiter implements AiAdmissionLimiter {
   private connectPromise: Promise<unknown> | null = null;
+  private readonly leaseTtlMs: number;
+  private readonly now: () => number;
 
   constructor(
     private readonly client: RedisAiAdmissionClient,
     private readonly hashSecret: string,
-    private readonly now: () => number = Date.now,
-  ) {}
+    options: RedisAiAdmissionLimiterOptions = {},
+  ) {
+    this.leaseTtlMs = options.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS;
+    if (!Number.isSafeInteger(this.leaseTtlMs) || this.leaseTtlMs <= 0) {
+      throw new Error("AI admission lease TTL must be a positive integer");
+    }
+    this.now = options.now ?? Date.now;
+  }
 
   async acquire(input: AiAdmissionInput): Promise<AiAdmissionLease> {
     validateInput(input);
@@ -73,15 +98,19 @@ export class RedisAiAdmissionLimiter implements AiAdmissionLimiter {
     try {
       await this.ensureConnected();
       const now = this.now();
+      const expiresAt = now + this.leaseTtlMs;
+      if (!Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt)) {
+        throw new Error("AI admission lease expiry is outside the safe integer range");
+      }
       response = await this.client.eval(ACQUIRE_SCRIPT, {
         arguments: [
           String(RATE_WINDOW_MS),
           String(input.requestsPerMinute),
           String(now),
           String(input.maxConcurrentStreams),
-          String(now + LEASE_TTL_MS),
+          String(expiresAt),
           runDigest,
-          String(LEASE_TTL_MS),
+          String(this.leaseTtlMs),
         ],
         keys: [`${KEY_PREFIX}rate:${userDigest}`, activeKey],
       });
@@ -105,6 +134,36 @@ export class RedisAiAdmissionLimiter implements AiAdmissionLimiter {
 
     let released = false;
     return {
+      refresh: async () => {
+        if (released) throw new AiDomainError("ai_disabled");
+        let refreshed: unknown;
+        try {
+          await this.ensureConnected();
+          const now = this.now();
+          const expiresAt = now + this.leaseTtlMs;
+          if (!Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt)) {
+            throw new Error("AI admission lease expiry is outside the safe integer range");
+          }
+          refreshed = await this.client.eval(REFRESH_SCRIPT, {
+            arguments: [
+              String(now),
+              String(expiresAt),
+              runDigest,
+              String(this.leaseTtlMs),
+              String(input.maxConcurrentStreams),
+            ],
+            keys: [activeKey],
+          });
+        } catch (error) {
+          throw new AiDomainError("ai_disabled", { cause: error });
+        }
+        if (Number(refreshed) === 0) {
+          throw new AiDomainError("rate_limited", {
+            retryAfterSeconds: this.leaseTtlMs / 1000,
+          });
+        }
+        if (Number(refreshed) !== 1) throw new AiDomainError("ai_disabled");
+      },
       release: async () => {
         if (released) return;
         released = true;
@@ -132,9 +191,11 @@ export class RedisAiAdmissionLimiter implements AiAdmissionLimiter {
 
 export function createRedisAiAdmissionLimiter({
   hashSecret,
+  leaseTtlMs,
   redisUrl,
 }: {
   hashSecret: string;
+  leaseTtlMs: number;
   redisUrl: string;
 }) {
   const client = createClient({
@@ -145,7 +206,9 @@ export function createRedisAiAdmissionLimiter({
     url: redisUrl,
   });
   client.on("error", () => undefined);
-  return new RedisAiAdmissionLimiter(client as RedisAiAdmissionClient, hashSecret);
+  return new RedisAiAdmissionLimiter(client as RedisAiAdmissionClient, hashSecret, {
+    leaseTtlMs,
+  });
 }
 
 function digest(secret: string, value: string) {

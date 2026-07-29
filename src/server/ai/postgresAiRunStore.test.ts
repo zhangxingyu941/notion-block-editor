@@ -48,8 +48,14 @@ describe("PostgresAiRunStore", () => {
     await store.createRun(runInput("run-owned", "owned-key"));
 
     await expect(store.getOwnedRun("other-user", "run-owned")).resolves.toBeNull();
-    await expect(store.markRunning("run-owned")).resolves.toMatchObject({ status: "running" });
-    await expect(store.markRunning("run-owned")).resolves.toMatchObject({ status: "running" });
+    await expect(store.markRunning("run-owned", 3_000)).resolves.toMatchObject({
+      expiresAt: 3_000,
+      status: "running",
+    });
+    await expect(store.markRunning("run-owned", 4_000)).resolves.toMatchObject({
+      expiresAt: 3_000,
+      status: "running",
+    });
     await expect(store.getOwnedRun("user-1", "run-owned")).resolves.toMatchObject({
       operation: "rewrite",
       requestHash: "request-hash",

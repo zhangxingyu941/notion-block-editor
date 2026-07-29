@@ -37,6 +37,40 @@ describe("AI run handlers", () => {
     await expect(first.json()).resolves.toEqual({ runId: "run-1", status: "cancelled" });
     await expect(second.json()).resolves.toEqual({ runId: "run-1", status: "cancelled" });
     expect(context.cancellationRegistry.cancel).toHaveBeenCalledTimes(2);
+    expect(context.quotaStore.settle).toHaveBeenCalledTimes(2);
+  });
+
+  it("persists cancellation when the run is not active in this process", async () => {
+    const context = createContext();
+    context.runStore.getOwnedRun.mockResolvedValue(run("reserved"));
+    context.cancellationRegistry.cancel.mockReturnValue(false);
+
+    const response = await context.handlers.DELETE(request(), "run-1");
+
+    await expect(response.json()).resolves.toEqual({
+      runId: "run-1",
+      status: "cancelled",
+    });
+    expect(context.quotaStore.settle).toHaveBeenCalledWith({
+      inputTokens: 0,
+      outputTokens: 0,
+      runId: "run-1",
+      status: "cancelled",
+    });
+  });
+
+  it("returns the database terminal when completion wins the cancellation race", async () => {
+    const context = createContext();
+    context.runStore.getOwnedRun.mockResolvedValue(run("running"));
+    context.cancellationRegistry.cancel.mockReturnValue(true);
+    context.quotaStore.settle.mockResolvedValue(run("succeeded"));
+
+    const response = await context.handlers.DELETE(request(), "run-1");
+
+    await expect(response.json()).resolves.toEqual({
+      runId: "run-1",
+      status: "succeeded",
+    });
   });
 
   it.each(["succeeded", "cancelled", "failed"] as const)(
@@ -49,6 +83,7 @@ describe("AI run handlers", () => {
 
       await expect(response.json()).resolves.toEqual({ runId: "run-1", status });
       expect(context.cancellationRegistry.cancel).not.toHaveBeenCalled();
+      expect(context.quotaStore.settle).not.toHaveBeenCalled();
     },
   );
 });
@@ -58,11 +93,18 @@ function createContext() {
     getUserBySessionToken: vi.fn().mockResolvedValue({ id: "user-1" }),
   };
   const cancellationRegistry = { cancel: vi.fn() };
+  const quotaStore = { settle: vi.fn().mockResolvedValue(run("cancelled")) };
   const runStore = { getOwnedRun: vi.fn() };
   return {
     authStore,
     cancellationRegistry,
-    handlers: createAiRunHandlers({ authStore, cancellationRegistry, runStore }),
+    handlers: createAiRunHandlers({
+      authStore,
+      cancellationRegistry,
+      quotaStore,
+      runStore,
+    }),
+    quotaStore,
     runStore,
   };
 }
