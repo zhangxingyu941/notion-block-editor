@@ -1,0 +1,221 @@
+import { randomUUID } from "node:crypto";
+import type { EnabledAiConfig } from "./aiConfig";
+import { AiDomainError, type AiErrorCode } from "./aiErrors";
+import {
+  AiRunCancellationRegistry,
+  AiRunCancelledError,
+  type AiRunCancellationRegistration,
+} from "./aiRunCancellationRegistry";
+import type { AiAdmissionLease, AiAdmissionLimiter } from "./redisAiAdmissionLimiter";
+import type { AiQuotaStore } from "./postgresAiQuotaStore";
+import type { AiRun, AiRunStore } from "./postgresAiRunStore";
+import type { AiOperation, AiProvider, AiUsage } from "./aiTypes";
+
+export type AiStreamEvent =
+  | { operation: AiOperation; runId: string; type: "run" }
+  | { text: string; type: "delta" }
+  | { type: "usage"; usage: AiUsage }
+  | { type: "done" }
+  | { code: AiErrorCode; retryable: boolean; type: "error" };
+
+export interface AiStreamRequest {
+  idempotencyKey: string;
+  maxOutputTokens: number;
+  operation: AiOperation;
+  requestHash: string;
+  sourceBlockId?: string | null;
+  sourceDocumentId?: string | null;
+  system: string;
+  user: string;
+  userId: string;
+  workspaceId: string;
+}
+
+interface AiOrchestratorDependencies {
+  admission: AiAdmissionLimiter;
+  cancellationRegistry: AiRunCancellationRegistry;
+  config: EnabledAiConfig;
+  createRunId?: () => string;
+  now?: () => number;
+  provider: AiProvider;
+  quota: Pick<AiQuotaStore, "reserve" | "settle">;
+  runStore: AiRunStore;
+}
+
+export class AiOrchestrator {
+  private readonly admission: AiAdmissionLimiter;
+  private readonly cancellationRegistry: AiRunCancellationRegistry;
+  private readonly config: EnabledAiConfig;
+  private readonly createRunId: () => string;
+  private readonly now: () => number;
+  private readonly provider: AiProvider;
+  private readonly quota: Pick<AiQuotaStore, "reserve" | "settle">;
+  private readonly runStore: AiRunStore;
+
+  constructor(dependencies: AiOrchestratorDependencies) {
+    this.admission = dependencies.admission;
+    this.cancellationRegistry = dependencies.cancellationRegistry;
+    this.config = dependencies.config;
+    this.createRunId = dependencies.createRunId ?? randomUUID;
+    this.now = dependencies.now ?? Date.now;
+    this.provider = dependencies.provider;
+    this.quota = dependencies.quota;
+    this.runStore = dependencies.runStore;
+  }
+
+  async *streamText(
+    request: AiStreamRequest,
+    externalSignal: AbortSignal,
+  ): AsyncIterable<AiStreamEvent> {
+    validateRequest(request, this.config);
+    const now = this.now();
+    let run: AiRun | null = null;
+    let ownsRunLifecycle = false;
+    let lease: AiAdmissionLease | null = null;
+    let registration: AiRunCancellationRegistration | null = null;
+    let streamStarted = false;
+    let latestUsage: AiUsage | undefined;
+    let emittedText = "";
+
+    try {
+      const created = await this.runStore.createRun({
+        expiresAt: now + this.config.requestTimeoutMs + 60_000,
+        idempotencyKey: request.idempotencyKey,
+        modelId: this.config.chatModel,
+        operation: request.operation,
+        requestHash: request.requestHash,
+        runId: this.createRunId(),
+        sourceBlockId: request.sourceBlockId,
+        sourceDocumentId: request.sourceDocumentId,
+        startedAt: now,
+        userId: request.userId,
+        workspaceId: request.workspaceId,
+      });
+      run = created.run;
+      ownsRunLifecycle = created.created;
+      if (!created.created) {
+        if (isTerminal(run.status)) {
+          yield runEvent(run);
+          yield { type: "done" };
+          return;
+        }
+        throw new AiDomainError("source_changed");
+      }
+
+      lease = await this.admission.acquire({
+        maxConcurrentStreams: this.config.limits.maxConcurrentStreamsPerUser,
+        requestsPerMinute: this.config.limits.requestsPerMinutePerUser,
+        runId: run.id,
+        userId: request.userId,
+      });
+      await this.quota.reserve({
+        now,
+        runId: run.id,
+        tokens: estimateTokens(request.system + request.user)
+          + request.maxOutputTokens,
+        userLimit: this.config.limits.dailyTokensPerUser,
+        workspaceLimit: this.config.limits.dailyTokensPerWorkspace,
+      });
+      run = await this.runStore.markRunning(run.id);
+      registration = this.cancellationRegistry.register(run.id, externalSignal);
+
+      yield runEvent(run);
+      streamStarted = true;
+      for await (const chunk of this.provider.streamText({
+        maxOutputTokens: request.maxOutputTokens,
+        operation: request.operation,
+        system: request.system,
+        user: request.user,
+      }, registration.signal)) {
+        if (chunk.text) {
+          emittedText += chunk.text;
+          yield { text: chunk.text, type: "delta" };
+        }
+        if (chunk.usage) latestUsage = chunk.usage;
+      }
+      const usage = latestUsage ?? {
+        inputTokens: estimateTokens(request.system + request.user),
+        outputTokens: estimateTokens(emittedText),
+      };
+      await this.quota.settle({
+        finishedAt: this.now(),
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        runId: run.id,
+        status: "succeeded",
+      });
+      yield { type: "usage", usage };
+      yield { type: "done" };
+    } catch (error) {
+      const cancelled = externalSignal.aborted
+        || registration?.signal.aborted
+        || error instanceof AiRunCancelledError;
+      const stableError = cancelled
+        ? new AiDomainError("provider_unavailable")
+        : normalizeError(error);
+      if (run && ownsRunLifecycle) {
+        const usage = latestUsage ?? {
+          inputTokens: estimateTokens(request.system + request.user),
+          outputTokens: estimateTokens(emittedText),
+        };
+        try {
+          await this.quota.settle({
+            ...(cancelled ? {} : { errorCode: stableError.code }),
+            finishedAt: this.now(),
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            runId: run.id,
+            status: cancelled ? "cancelled" : "failed",
+          });
+        } catch {
+          // Expired reservation cleanup provides the final recovery path.
+        }
+      }
+      if (!streamStarted) throw stableError;
+      yield {
+        code: stableError.code,
+        retryable: stableError.retryable,
+        type: "error",
+      };
+    } finally {
+      registration?.unregister();
+      await lease?.release();
+    }
+  }
+}
+
+function validateRequest(request: AiStreamRequest, config: EnabledAiConfig) {
+  const inputLength = codePointLength(request.system + request.user);
+  if (inputLength > config.limits.maxInputChars) {
+    throw new AiDomainError("input_too_large");
+  }
+  if (!request.idempotencyKey || !request.requestHash
+    || !request.userId || !request.workspaceId
+    || !Number.isSafeInteger(request.maxOutputTokens)
+    || request.maxOutputTokens <= 0
+    || request.maxOutputTokens > config.limits.maxOutputTokens) {
+    throw new AiDomainError("invalid_model_output");
+  }
+}
+
+function estimateTokens(value: string) {
+  return Math.ceil(codePointLength(value) / 4);
+}
+
+function codePointLength(value: string) {
+  return Array.from(value).length;
+}
+
+function normalizeError(error: unknown) {
+  return error instanceof AiDomainError
+    ? error
+    : new AiDomainError("provider_unavailable", { cause: error });
+}
+
+function isTerminal(status: AiRun["status"]) {
+  return status === "succeeded" || status === "cancelled" || status === "failed";
+}
+
+function runEvent(run: AiRun): AiStreamEvent {
+  return { operation: run.operation, runId: run.id, type: "run" };
+}
