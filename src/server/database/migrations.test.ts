@@ -727,3 +727,111 @@ async function columnNames(pool: Pool, tableName: string) {
   );
   return result.rows.map((row) => String(row.column_name));
 }
+
+describe("AI infrastructure database migration", () => {
+  let pool: Pool;
+
+  beforeEach(() => {
+    pool = createPgMemTestDatabase({ noAstCoverageCheck: true }).pool;
+  });
+
+  afterEach(async () => {
+    await pool.end();
+  });
+
+  it("creates idempotent AI run and daily usage constraints", async () => {
+    await migrateDatabase(pool);
+    await migrateDatabase(pool);
+
+    expect(await columnNames(pool, "ai_generation_runs")).toEqual([
+      "id",
+      "user_id",
+      "workspace_id",
+      "operation",
+      "status",
+      "model_id",
+      "idempotency_key_hash",
+      "request_hash",
+      "source_document_id",
+      "source_block_id",
+      "reserved_tokens",
+      "input_tokens",
+      "output_tokens",
+      "error_code",
+      "started_at",
+      "finished_at",
+      "expires_at",
+    ]);
+    expect(await columnNames(pool, "ai_usage_daily")).toEqual([
+      "usage_date",
+      "subject_type",
+      "subject_id",
+      "reserved_tokens",
+      "input_tokens",
+      "output_tokens",
+      "updated_at",
+    ]);
+
+    await insertAiRun(pool, { id: "run-1" });
+    await expect(insertAiRun(pool, {
+      id: "run-duplicate-key",
+    })).rejects.toThrow();
+    await expect(insertAiRun(pool, {
+      id: "run-invalid-operation",
+      idempotencyKeyHash: "hash-invalid-operation",
+      operation: "delete_everything",
+    })).rejects.toThrow();
+    await expect(insertAiRun(pool, {
+      id: "run-invalid-status",
+      idempotencyKeyHash: "hash-invalid-status",
+      status: "unknown",
+    })).rejects.toThrow();
+    await expect(insertAiRun(pool, {
+      id: "run-negative-tokens",
+      idempotencyKeyHash: "hash-negative-tokens",
+      reservedTokens: -1,
+    })).rejects.toThrow();
+    await expect(pool.query(
+      `INSERT INTO ai_usage_daily
+         (usage_date, subject_type, subject_id, reserved_tokens,
+          input_tokens, output_tokens, updated_at)
+       VALUES ('2026-07-29', 'document', 'document-1', 0, 0, 0, 1000)`,
+    )).rejects.toThrow();
+
+    const migration = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM schema_migrations WHERE id = $1",
+      ["2026-07-29-ai-infrastructure"],
+    );
+    expect(Number(migration.rows[0].count)).toBe(1);
+  });
+});
+
+async function insertAiRun(
+  pool: Pool,
+  overrides: {
+    id: string;
+    idempotencyKeyHash?: string;
+    operation?: string;
+    reservedTokens?: number;
+    status?: string;
+  },
+) {
+  return pool.query(
+    `INSERT INTO ai_generation_runs
+       (id, user_id, workspace_id, operation, status, model_id,
+        idempotency_key_hash, request_hash, source_document_id, source_block_id,
+        reserved_tokens, input_tokens, output_tokens, error_code,
+        started_at, finished_at, expires_at)
+     VALUES
+       ($1, 'user-1', 'workspace-1', $2, $3, 'chat-test',
+        $4, 'request-hash', NULL, NULL,
+        $5, 0, 0, NULL, 1000, NULL, 2000)`,
+    [
+      overrides.id,
+      overrides.operation ?? "rewrite",
+      overrides.status ?? "reserved",
+      overrides.idempotencyKeyHash ?? "idempotency-hash",
+      overrides.reservedTokens ?? 0,
+    ],
+  );
+}

@@ -119,6 +119,7 @@ const INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID =
   "2026-07-24-incremental-document-saves";
 const DURABLE_BACKGROUND_JOBS_MIGRATION_ID =
   "2026-07-27-durable-background-jobs";
+const AI_INFRASTRUCTURE_MIGRATION_ID = "2026-07-29-ai-infrastructure";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -481,6 +482,51 @@ const DURABLE_BACKGROUND_JOBS_SCHEMA = [
   "CREATE INDEX background_jobs_completed_idx "
     + "ON background_jobs(completed_at) "
     + "WHERE status IN ('succeeded','failed','cancelled')",
+];
+
+const AI_INFRASTRUCTURE_SCHEMA = [
+  `CREATE TABLE ai_generation_runs (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK (operation IN (
+      'rewrite', 'shorten', 'expand', 'summarize', 'translate', 'extract_tasks', 'ask'
+    )),
+    status TEXT NOT NULL CHECK (status IN (
+      'reserved', 'running', 'succeeded', 'cancelled', 'failed'
+    )),
+    model_id TEXT NOT NULL,
+    idempotency_key_hash TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    source_document_id TEXT,
+    source_block_id TEXT,
+    reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens >= 0),
+    input_tokens BIGINT NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    output_tokens BIGINT NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    error_code TEXT CHECK (error_code IS NULL OR error_code IN (
+      'ai_disabled', 'resource_not_found', 'source_changed', 'permission_changed',
+      'input_too_large', 'rate_limited', 'quota_exhausted', 'provider_unavailable',
+      'invalid_model_output', 'provider_timeout'
+    )),
+    started_at BIGINT NOT NULL,
+    finished_at BIGINT,
+    expires_at BIGINT NOT NULL,
+    UNIQUE (user_id, operation, idempotency_key_hash)
+  )`,
+  `CREATE TABLE ai_usage_daily (
+    usage_date DATE NOT NULL,
+    subject_type TEXT NOT NULL CHECK (subject_type IN ('user', 'workspace')),
+    subject_id TEXT NOT NULL,
+    reserved_tokens BIGINT NOT NULL DEFAULT 0 CHECK (reserved_tokens >= 0),
+    input_tokens BIGINT NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    output_tokens BIGINT NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    updated_at BIGINT NOT NULL,
+    PRIMARY KEY (usage_date, subject_type, subject_id)
+  )`,
+  `CREATE INDEX ai_generation_runs_expiry_idx
+   ON ai_generation_runs(status, expires_at)`,
+  `CREATE INDEX ai_generation_runs_user_idx
+   ON ai_generation_runs(user_id, started_at DESC)`,
 ];
 
 async function migrateDocumentPermissions(client: PoolClient) {
@@ -900,6 +946,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [DURABLE_BACKGROUND_JOBS_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const aiInfrastructureResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [AI_INFRASTRUCTURE_MIGRATION_ID],
+    );
+
+    if (aiInfrastructureResult.rows.length === 0) {
+      for (const statement of AI_INFRASTRUCTURE_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [AI_INFRASTRUCTURE_MIGRATION_ID, Date.now()],
       );
     }
 
