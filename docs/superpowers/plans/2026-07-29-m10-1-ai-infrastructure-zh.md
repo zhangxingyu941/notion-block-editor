@@ -487,8 +487,7 @@ git commit -m "feat: expose AI capabilities and cancellation APIs"
 - Create: `src/server/ai/aiMetrics.test.ts`
 - Modify: `src/server/httpMetrics.ts`
 - Modify: `src/server/httpMetrics.test.ts`
-- Modify: `infra/grafana/provisioning/dashboards/nexus-ai-workbench.json`
-- Modify: `infra/grafana/provisioning/dashboards/dashboards.yml`
+- Create: `ops/observability/grafana/dashboards/nexus-ai-workbench.json`
 
 - [ ] **Step 1: 写低基数指标失败测试**
 
@@ -533,14 +532,14 @@ Run: `pnpm test --run src/server/ai/aiMetrics.test.ts src/server/httpMetrics.tes
 
 Expected: PASS。
 
-Run: `Get-Content -Raw infra/grafana/provisioning/dashboards/nexus-ai-workbench.json | ConvertFrom-Json | Out-Null`
+Run: `Get-Content -Raw -Encoding utf8 ops/observability/grafana/dashboards/nexus-ai-workbench.json | ConvertFrom-Json -ErrorAction Stop | Out-Null`
 
 Expected: 退出码 0。
 
 - [ ] **Step 5: 提交指标与面板**
 
 ```bash
-git add src/server/ai/aiMetrics.ts src/server/ai/aiMetrics.test.ts src/server/httpMetrics.ts src/server/httpMetrics.test.ts infra/grafana/provisioning/dashboards/nexus-ai-workbench.json infra/grafana/provisioning/dashboards/dashboards.yml
+git add src/server/ai/aiMetrics.ts src/server/ai/aiMetrics.test.ts src/server/httpMetrics.ts src/server/httpMetrics.test.ts ops/observability/grafana/dashboards/nexus-ai-workbench.json
 git commit -m "feat: observe AI generation infrastructure"
 ```
 

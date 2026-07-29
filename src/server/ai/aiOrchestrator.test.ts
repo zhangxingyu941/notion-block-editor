@@ -48,6 +48,12 @@ describe("AiOrchestrator", () => {
       status: "succeeded",
     }));
     expect(context.admission.active).toBe(0);
+    expect(context.metrics.activeStreams.inc).toHaveBeenCalledOnce();
+    expect(context.metrics.activeStreams.dec).toHaveBeenCalledOnce();
+    expect(context.metrics.firstToken).toHaveBeenCalledWith("rewrite", 0);
+    expect(context.metrics.request).toHaveBeenCalledWith("rewrite", "success", 0);
+    expect(context.metrics.tokens).toHaveBeenCalledWith("rewrite", "input", 7);
+    expect(context.metrics.tokens).toHaveBeenCalledWith("rewrite", "output", 3);
   });
 
   it("never calls the provider when quota reservation fails", async () => {
@@ -173,17 +179,24 @@ function createContext(options: { cancelledProvider?: boolean; replayed?: boolea
       yield { text: "", usage: { inputTokens: 7, outputTokens: 3 } };
     }),
   } satisfies AiProvider;
+  const metrics = {
+    activeStreams: { dec: vi.fn(), inc: vi.fn() },
+    firstToken: vi.fn(),
+    request: vi.fn(),
+    tokens: vi.fn(),
+  };
   const orchestrator = new AiOrchestrator({
     admission,
     cancellationRegistry: new AiRunCancellationRegistry(),
     config,
     createRunId: () => "run-generated",
+    metrics,
     now: () => 1000,
     provider,
     quota,
     runStore,
   });
-  return { admission, orchestrator, provider, quota, runStore };
+  return { admission, metrics, orchestrator, provider, quota, runStore };
 }
 
 function request() {

@@ -57,4 +57,22 @@ describe("HTTP Prometheus metrics", () => {
     expect(text).not.toContain("object_key");
     expect(text).not.toContain("workspace-secret");
   });
+
+  it("renders AI metrics from the same web registry", async () => {
+    const metrics = createHttpMetrics({
+      collectDefaultMetrics: false,
+      registry: new Registry(),
+    });
+
+    metrics.ai.request("summarize", "quota_exhausted", 0.02);
+    metrics.ai.tokens("summarize", "input", 10);
+    const text = await metrics.render();
+
+    expect(text).toContain(
+      'nexus_ai_requests_total{operation="summarize",outcome="quota_exhausted"} 1',
+    );
+    expect(text).toContain(
+      'nexus_ai_tokens_total{operation="summarize",direction="input"} 10',
+    );
+  });
 });

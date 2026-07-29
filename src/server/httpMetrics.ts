@@ -8,6 +8,7 @@ import {
 import { getDatabasePool, hasDatabaseConfiguration } from "./database/pool";
 import type { HttpMetrics } from "./httpObservability";
 import type { ObjectStorageOperation } from "./objectStorage";
+import { createAiMetrics, type AiMetrics } from "./ai/aiMetrics";
 
 interface DatabasePoolCounts {
   idleCount: number;
@@ -22,6 +23,7 @@ interface CreateHttpMetricsOptions {
 }
 
 export interface PrometheusHttpMetrics extends HttpMetrics {
+  ai: AiMetrics;
   collectDatabasePool(): void;
   contentType(): string;
   objectStorage(
@@ -78,6 +80,7 @@ export function createHttpMetrics(
     name: "nexus_object_storage_operations_total",
     registers: [registry],
   });
+  const ai = createAiMetrics(registry);
 
   if (options.collectDefaultMetrics !== false) {
     collectDefaultMetrics({ register: registry });
@@ -86,6 +89,7 @@ export function createHttpMetrics(
   const pool = options.pool ?? databasePool;
 
   return {
+    ai,
     collectDatabasePool() {
       const counts = pool();
       if (!counts) return;

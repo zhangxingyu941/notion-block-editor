@@ -31,6 +31,7 @@ import { OpenAiCompatibleProvider } from "./ai/openAiCompatibleProvider";
 import { PostgresAiQuotaStore } from "./ai/postgresAiQuotaStore";
 import { PostgresAiRunStore } from "./ai/postgresAiRunStore";
 import { createRedisAiAdmissionLimiter } from "./ai/redisAiAdmissionLimiter";
+import { getHttpMetrics } from "./httpMetrics";
 
 let workspaceInviteLimiter: WorkspaceInviteRateLimiter | null = null;
 const aiCancellationRegistry = new AiRunCancellationRegistry();
@@ -113,6 +114,7 @@ export function createPostgresServices(
       admission: aiAdmissionLimiter,
       cancellationRegistry: aiCancellationRegistry,
       config: aiConfig,
+      metrics: getHttpMetrics().ai,
       provider: aiProvider,
       quota: aiQuotaStore,
       runStore: aiRunStore,

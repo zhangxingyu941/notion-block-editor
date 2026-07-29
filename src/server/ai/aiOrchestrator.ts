@@ -10,6 +10,7 @@ import type { AiAdmissionLease, AiAdmissionLimiter } from "./redisAiAdmissionLim
 import type { AiQuotaStore } from "./postgresAiQuotaStore";
 import type { AiRun, AiRunStore } from "./postgresAiRunStore";
 import type { AiOperation, AiProvider, AiUsage } from "./aiTypes";
+import type { AiMetrics, AiRequestOutcome } from "./aiMetrics";
 
 export type AiStreamEvent =
   | { operation: AiOperation; runId: string; type: "run" }
@@ -36,6 +37,7 @@ interface AiOrchestratorDependencies {
   cancellationRegistry: AiRunCancellationRegistry;
   config: EnabledAiConfig;
   createRunId?: () => string;
+  metrics?: AiMetrics;
   now?: () => number;
   provider: AiProvider;
   quota: Pick<AiQuotaStore, "reserve" | "settle">;
@@ -47,6 +49,7 @@ export class AiOrchestrator {
   private readonly cancellationRegistry: AiRunCancellationRegistry;
   private readonly config: EnabledAiConfig;
   private readonly createRunId: () => string;
+  private readonly metrics: AiMetrics;
   private readonly now: () => number;
   private readonly provider: AiProvider;
   private readonly quota: Pick<AiQuotaStore, "reserve" | "settle">;
@@ -57,6 +60,7 @@ export class AiOrchestrator {
     this.cancellationRegistry = dependencies.cancellationRegistry;
     this.config = dependencies.config;
     this.createRunId = dependencies.createRunId ?? randomUUID;
+    this.metrics = dependencies.metrics ?? NOOP_AI_METRICS;
     this.now = dependencies.now ?? Date.now;
     this.provider = dependencies.provider;
     this.quota = dependencies.quota;
@@ -76,6 +80,10 @@ export class AiOrchestrator {
     let streamStarted = false;
     let latestUsage: AiUsage | undefined;
     let emittedText = "";
+    let activeStreamRecorded = false;
+    let firstTokenRecorded = false;
+    let providerStarted = false;
+    let requestRecorded = false;
 
     try {
       const created = await this.runStore.createRun({
@@ -97,6 +105,8 @@ export class AiOrchestrator {
         if (isTerminal(run.status)) {
           yield runEvent(run);
           yield { type: "done" };
+          this.metrics.request(request.operation, "success", elapsedSeconds(this.now(), now));
+          requestRecorded = true;
           return;
         }
         throw new AiDomainError("source_changed");
@@ -118,9 +128,12 @@ export class AiOrchestrator {
       });
       run = await this.runStore.markRunning(run.id);
       registration = this.cancellationRegistry.register(run.id, externalSignal);
+      this.metrics.activeStreams.inc();
+      activeStreamRecorded = true;
 
       yield runEvent(run);
       streamStarted = true;
+      providerStarted = true;
       for await (const chunk of this.provider.streamText({
         maxOutputTokens: request.maxOutputTokens,
         operation: request.operation,
@@ -128,6 +141,13 @@ export class AiOrchestrator {
         user: request.user,
       }, registration.signal)) {
         if (chunk.text) {
+          if (!firstTokenRecorded) {
+            this.metrics.firstToken(
+              request.operation,
+              elapsedSeconds(this.now(), now),
+            );
+            firstTokenRecorded = true;
+          }
           emittedText += chunk.text;
           yield { text: chunk.text, type: "delta" };
         }
@@ -144,6 +164,10 @@ export class AiOrchestrator {
         runId: run.id,
         status: "succeeded",
       });
+      this.metrics.tokens(request.operation, "input", usage.inputTokens);
+      this.metrics.tokens(request.operation, "output", usage.outputTokens);
+      this.metrics.request(request.operation, "success", elapsedSeconds(this.now(), now));
+      requestRecorded = true;
       yield { type: "usage", usage };
       yield { type: "done" };
     } catch (error) {
@@ -170,7 +194,17 @@ export class AiOrchestrator {
         } catch {
           // Expired reservation cleanup provides the final recovery path.
         }
+        if (providerStarted) {
+          this.metrics.tokens(request.operation, "input", usage.inputTokens);
+          this.metrics.tokens(request.operation, "output", usage.outputTokens);
+        }
       }
+      this.metrics.request(
+        request.operation,
+        metricOutcome(cancelled, stableError.code),
+        elapsedSeconds(this.now(), now),
+      );
+      requestRecorded = true;
       if (!streamStarted) throw stableError;
       yield {
         code: stableError.code,
@@ -180,6 +214,10 @@ export class AiOrchestrator {
     } finally {
       registration?.unregister();
       await lease?.release();
+      if (activeStreamRecorded) this.metrics.activeStreams.dec();
+      if (!requestRecorded && run && ownsRunLifecycle) {
+        this.metrics.request(request.operation, "failed", elapsedSeconds(this.now(), now));
+      }
     }
   }
 }
@@ -219,3 +257,20 @@ function isTerminal(status: AiRun["status"]) {
 function runEvent(run: AiRun): AiStreamEvent {
   return { operation: run.operation, runId: run.id, type: "run" };
 }
+
+function elapsedSeconds(finishedAt: number, startedAt: number) {
+  return Math.max(finishedAt - startedAt, 0) / 1000;
+}
+
+function metricOutcome(cancelled: boolean, code: AiErrorCode): AiRequestOutcome {
+  if (cancelled) return "cancelled";
+  if (code === "rate_limited" || code === "quota_exhausted") return code;
+  return "failed";
+}
+
+const NOOP_AI_METRICS: AiMetrics = {
+  activeStreams: { dec() {}, inc() {} },
+  firstToken() {},
+  request() {},
+  tokens() {},
+};
