@@ -22,6 +22,7 @@ import {
 } from "../model/workspaceOperations";
 import type { DocumentRepository } from "../persistence/documentRepository";
 import type { WorkspaceRepository } from "../persistence/workspaceRepository";
+import type { AiGenerationBaseline } from "../ai/aiTextSelection";
 
 export type WorkspaceSaveStatus =
   | "local"
@@ -41,6 +42,7 @@ export interface WorkspaceSessionController {
   isTransitioning: boolean;
   updateContent(updater: (current: EditorWorkspace) => EditorWorkspace): void;
   flushSave(): Promise<void>;
+  prepareAiGeneration(): Promise<AiGenerationBaseline | null>;
   runServerTransition(
     operation: () => Promise<WorkspaceTransitionResponse>,
   ): Promise<void>;
@@ -254,6 +256,22 @@ export function useWorkspaceSession(
       await startSave();
     }
   }, [clearSaveTimer, startSave]);
+
+  const prepareAiGeneration = useCallback(async (): Promise<AiGenerationBaseline | null> => {
+    await flushSave();
+    const current = currentRef.current;
+    if (!current) {
+      return null;
+    }
+    const document = current.content.documents.find(
+      (item) => item.id === current.content.activeDocumentId,
+    );
+    const documentRevision = current.documentRevisions[current.content.activeDocumentId];
+    if (!document || documentRevision === undefined) {
+      return null;
+    }
+    return { documentRevision, documentUpdatedAt: document.updatedAt };
+  }, [flushSave]);
 
   const scheduleSave = useCallback(() => {
     clearSaveTimer();
@@ -669,6 +687,7 @@ export function useWorkspaceSession(
     isTransitioning,
     updateContent,
     flushSave,
+    prepareAiGeneration,
     runServerTransition,
     createDocument,
     deleteDocument,

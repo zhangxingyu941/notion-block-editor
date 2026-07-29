@@ -121,7 +121,9 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
         onOpenInvites={mode === "database" ? () => setIsInvitationsOpen(true) : undefined}
         onSignOut={onSignOut}
         onWorkspaceChange={session.updateContent}
+        onPrepareAiGeneration={mode === "database" ? session.prepareAiGeneration : undefined}
         documentPublicId={session.snapshot.documentPublicIds?.[session.snapshot.content.activeDocumentId]}
+        documentRevision={session.snapshot.documentRevisions?.[session.snapshot.content.activeDocumentId]}
         documentCanWrite={session.activeDocumentCanWrite}
         saveStatus={session.saveStatus}
         sessionUser={sessionUser}

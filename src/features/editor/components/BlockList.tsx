@@ -9,6 +9,7 @@ import type { RichTextUpdate } from "@/shared/richText";
 import type { EditorSessionUser } from "../session/sessionTypes";
 import { BlockDndContext } from "./BlockDndContext";
 import { BlockRow } from "./BlockRow";
+import type { AiTextEditorController, AiTextSelectionSnapshot } from "../ai/aiTextSelection";
 
 interface BlockListProps {
   blocks: Block[];
@@ -16,6 +17,8 @@ interface BlockListProps {
   documentId: string;
   focusBlockId: string | null;
   isReadOnly: boolean;
+  onAiEditorController?: (blockId: string, controller: AiTextEditorController | null) => void;
+  onAiSelectionChange?: (selection: AiTextSelectionSnapshot | null) => void;
   onAddAfter: (blockId: string, type?: BlockType) => void;
   onAddBlockComment: (blockId: string, body: string) => void;
   onChangeBlockAssignee: (blockId: string, assignee: string) => void;
@@ -74,6 +77,8 @@ export function BlockList({
   documentId,
   focusBlockId,
   isReadOnly,
+  onAiEditorController,
+  onAiSelectionChange,
   onAddAfter,
   onAddBlockComment,
   onChangeBlockAssignee,
@@ -211,6 +216,8 @@ export function BlockList({
         isSelectionActive={selectedBlockIds.length > 0}
         key={block.id}
         onAddAfter={onAddAfter}
+        onAiEditorController={onAiEditorController}
+        onAiSelectionChange={onAiSelectionChange}
         onAddBlockComment={onAddBlockComment}
         onChangeBlockAssignee={onChangeBlockAssignee}
         onChangeBlockDueDate={onChangeBlockDueDate}

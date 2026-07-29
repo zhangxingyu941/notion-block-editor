@@ -966,6 +966,100 @@ textarea:focus-visible {
   transform: translateX(0);
 }
 
+.ai-text-tools-panel {
+  position: fixed;
+  z-index: 30;
+  top: 56px;
+  right: 0;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(150px, 1fr) auto;
+  gap: 14px;
+  width: min(352px, calc(100vw - 48px));
+  height: calc(100dvh - 56px);
+  min-width: 0;
+  padding: 16px;
+  overflow: hidden;
+  border-left: 1px solid var(--line);
+  background: #fafafa;
+  box-shadow: -14px 0 32px rgba(24, 24, 27, 0.1);
+}
+
+.ai-text-tools-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.ai-text-tools-header h2 {
+  margin: 0;
+  color: var(--ink-strong);
+  font-size: 0.95rem;
+  font-weight: 750;
+}
+
+.ai-text-tools-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ai-text-tools-actions button:last-child {
+  grid-column: span 2;
+}
+
+.ai-text-tools-language {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.ai-text-tools-language > span {
+  grid-column: span 2;
+}
+
+.ai-text-tools-language select {
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-strong);
+  background: #ffffff;
+  font: inherit;
+}
+
+.ai-text-tools-preview {
+  min-width: 0;
+  min-height: 150px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink-strong);
+  background: #ffffff;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ai-text-tools-error,
+.ai-text-tools-result-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-text-tools-error p {
+  margin: 0;
+  color: var(--red);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 .mobile-context-header {
   display: none;
 }
@@ -3072,6 +3166,17 @@ textarea:focus-visible {
     opacity: 1;
     pointer-events: auto;
     transform: translateX(0);
+  }
+
+  .ai-text-tools-panel {
+    z-index: 140;
+    inset: 0;
+    grid-template-rows: auto auto auto minmax(180px, 1fr) auto;
+    width: auto;
+    height: 100dvh;
+    padding: 16px;
+    border: 0;
+    box-shadow: none;
   }
 
   .mobile-context-header {

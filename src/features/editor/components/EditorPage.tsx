@@ -71,6 +71,7 @@ import type {
 } from "../session/sessionTypes";
 import type { WorkspaceSaveStatus } from "../session/useWorkspaceSession";
 import type { MarkdownTransferTarget } from "../persistence/markdownTransferRepository";
+import type { AiGenerationBaseline } from "../ai/aiTextSelection";
 import { DocumentEditor } from "./DocumentEditor";
 import type { BlockSelectionToolbarAction } from "./BlockSelectionToolbar";
 import { useBlockClipboard } from "./useBlockClipboard";
@@ -115,9 +116,11 @@ interface EditorPageProps {
   onManageWorkspaces: () => void;
   onMarkdownImported?: () => Promise<void> | void;
   onOpenInvites?: () => void;
+  onPrepareAiGeneration?: () => Promise<AiGenerationBaseline | null>;
   onSignOut?: () => void;
   onWorkspaceChange: (updater: (current: EditorWorkspace) => EditorWorkspace) => void;
   documentPublicId?: string;
+  documentRevision?: number;
   documentCanWrite?: boolean;
   saveStatus: WorkspaceSaveStatus;
   sessionUser?: EditorSessionUser | null;
@@ -136,9 +139,11 @@ export function EditorPage({
   onManageWorkspaces,
   onMarkdownImported,
   onOpenInvites,
+  onPrepareAiGeneration,
   onSignOut,
   onWorkspaceChange,
   documentPublicId,
+  documentRevision,
   documentCanWrite,
   saveStatus,
   sessionUser = null,
@@ -779,6 +784,7 @@ export function EditorPage({
         collaborationPresence={collaboration.presence}
         collaborationState={collaboration.connectionState}
         document={activeDocument}
+        documentRevision={documentRevision}
         documentPublicId={documentPublicId}
         focusBlockId={focusBlockId}
         inviteCount={inviteCount}
@@ -786,6 +792,7 @@ export function EditorPage({
         isReadOnly={!canWriteActiveDocument}
         markdownTarget={markdownTarget}
         onOpenInvites={onOpenInvites}
+        onPrepareAiGeneration={onPrepareAiGeneration}
         onSignOut={onSignOut}
         onAddAfter={handleAddAfter}
         onBlockClipboardPaste={handleBlockClipboardPaste}

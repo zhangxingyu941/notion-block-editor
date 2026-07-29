@@ -35,6 +35,7 @@ import type { MentionTab } from "./commands/MentionPopover";
 import type { MentionItem } from "./commands/useMentionSearch";
 import { RichTextBlockEditor } from "./RichTextBlockEditor";
 import { TodoBlockEditor } from "./TodoBlockEditor";
+import type { AiTextEditorController, AiTextSelectionSnapshot } from "../ai/aiTextSelection";
 
 interface BlockRowProps {
   block: Block;
@@ -51,6 +52,8 @@ interface BlockRowProps {
   isSelected?: boolean;
   isSelectionActive?: boolean;
   onAddAfter: (blockId: string, type?: BlockType) => void;
+  onAiEditorController?: (blockId: string, controller: AiTextEditorController | null) => void;
+  onAiSelectionChange?: (selection: AiTextSelectionSnapshot | null) => void;
   onAddBlockComment: (blockId: string, body: string) => void;
   onChangeBlockAssignee: (blockId: string, assignee: string) => void;
   onChangeBlockDueDate: (blockId: string, dueDate: string) => void;
@@ -89,6 +92,8 @@ export function BlockRow({
   isSelected = false,
   isSelectionActive = false,
   onAddAfter,
+  onAiEditorController,
+  onAiSelectionChange,
   onAddBlockComment,
   onChangeBlockAssignee,
   onChangeBlockDueDate,
@@ -543,6 +548,8 @@ export function BlockRow({
               onOpenCommandMenu={openSlashMenu}
               onOpenMentionMenu={openMentionMenu}
               onMentionApiReady={(api) => { mentionApiRef.current = api; }}
+              onAiEditorController={(controller) => onAiEditorController?.(block.id, controller)}
+              onAiSelectionChange={onAiSelectionChange}
               onToggle={() => onToggleTodo(block.id)}
               richText={block.richText ?? createRichTextFromPlainText(block.content)}
               sessionUser={cursorUser}
@@ -587,6 +594,8 @@ export function BlockRow({
               onOpenCommandMenu={openSlashMenu}
               onOpenMentionMenu={openMentionMenu}
               onMentionApiReady={(api) => { mentionApiRef.current = api; }}
+              onAiEditorController={(controller) => onAiEditorController?.(block.id, controller)}
+              onAiSelectionChange={onAiSelectionChange}
               onComment={(selectedText) => {
                 if (!selectedText) {
                   return;

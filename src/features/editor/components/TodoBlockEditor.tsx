@@ -5,6 +5,7 @@ import type { EditorSessionUser } from "../session/sessionTypes";
 import type { EditorPopoverAnchor } from "./commands/EditorCommandPopover";
 import type { MentionItem } from "./commands/useMentionSearch";
 import { RichTextBlockEditor } from "./RichTextBlockEditor";
+import type { AiTextEditorController, AiTextSelectionSnapshot } from "../ai/aiTextSelection";
 
 interface TodoBlockEditorProps {
   blockId: string;
@@ -22,6 +23,8 @@ interface TodoBlockEditorProps {
   onOpenCommandMenu: (anchor: EditorPopoverAnchor) => void;
   onOpenMentionMenu?: (anchor: EditorPopoverAnchor) => void;
   onMentionApiReady?: (api: { insertMention: (item: MentionItem) => void }) => void;
+  onAiEditorController?: (controller: AiTextEditorController | null) => void;
+  onAiSelectionChange?: (selection: AiTextSelectionSnapshot | null) => void;
   sessionUser?: { id: string; name: string; color: string };
 }
 
@@ -41,6 +44,8 @@ export function TodoBlockEditor({
   onOpenCommandMenu,
   onOpenMentionMenu,
   onMentionApiReady,
+  onAiEditorController,
+  onAiSelectionChange,
   sessionUser,
 }: TodoBlockEditorProps) {
   return (
@@ -67,6 +72,8 @@ export function TodoBlockEditor({
         onOpenCommandMenu={onOpenCommandMenu}
         onOpenMentionMenu={onOpenMentionMenu}
         onMentionApiReady={onMentionApiReady}
+        onAiEditorController={onAiEditorController}
+        onAiSelectionChange={onAiSelectionChange}
         richText={richText}
         sessionUser={sessionUser}
         variant="todo"

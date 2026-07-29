@@ -27,6 +27,11 @@ import {
   NEXUS_RICH_TEXT_CLIPBOARD_TYPE,
   parseRichTextClipboard,
 } from "./richTextPaste";
+import {
+  createAiTextSelectionSnapshot,
+  type AiTextEditorController,
+  type AiTextSelectionSnapshot,
+} from "../ai/aiTextSelection";
 
 interface RichTextBlockEditorCommonProps {
   ariaLabel?: string;
@@ -43,6 +48,8 @@ interface RichTextBlockEditorCommonProps {
   onOpenMentionMenu?: (anchor: EditorPopoverAnchor) => void;
   onMentionApiReady?: (api: { insertMention: (item: MentionItem) => void }) => void;
   onComment?: (selectedText: string) => void;
+  onAiEditorController?: (controller: AiTextEditorController | null) => void;
+  onAiSelectionChange?: (selection: AiTextSelectionSnapshot | null) => void;
 }
 
 type RichTextBlockEditorProps = RichTextBlockEditorCommonProps & (
@@ -76,6 +83,8 @@ export function RichTextBlockEditor({
   onOpenMentionMenu,
   onMentionApiReady,
   onComment,
+  onAiEditorController,
+  onAiSelectionChange,
 }: RichTextBlockEditorProps) {
   const { provider } = useCollaborationSession();
   const [selectionAnchor, setSelectionAnchor] = useState<{ left: number; top: number } | null>(null);
@@ -102,6 +111,11 @@ export function RichTextBlockEditor({
     document: CollaborationDocument;
     editor: unknown;
     field: string;
+  } | null>(null);
+  const aiSelectionRef = useRef<{
+    from: number;
+    snapshot: AiTextSelectionSnapshot;
+    to: number;
   } | null>(null);
   const emitChange = (nextContent: string) => {
     if (variant === "code") {
@@ -314,6 +328,8 @@ export function RichTextBlockEditor({
       if (empty || from === to) {
         setSelectionAnchor(null);
         setSelectionRange(null);
+        aiSelectionRef.current = null;
+        onAiSelectionChange?.(null);
         return;
       }
 
@@ -324,12 +340,62 @@ export function RichTextBlockEditor({
 
       setSelectionAnchor({ left, top });
       setSelectionRange({ from, to });
+      const snapshot = createAiTextSelectionSnapshot(
+        blockId,
+        activeEditor.getText(),
+        activeEditor.state.doc.textBetween(0, from, "\n", "\0"),
+        activeEditor.state.doc.textBetween(from, to, "\n", "\0"),
+      );
+      aiSelectionRef.current = snapshot ? { from, snapshot, to } : null;
+      onAiSelectionChange?.(snapshot);
     },
     onBlur() {
       setSelectionAnchor(null);
       setSelectionRange(null);
     },
-  }, [blockId, collaborationDocument, isReadOnly]);
+  }, [blockId, collaborationDocument, isReadOnly, onAiSelectionChange]);
+
+  useEffect(() => {
+    if (!onAiEditorController || !editor || variant === "code") {
+      onAiEditorController?.(null);
+      return;
+    }
+
+    const controller: AiTextEditorController = {
+      replaceIfCurrent(snapshot, result) {
+        const stored = aiSelectionRef.current;
+        if (!stored
+          || !result
+          || stored.snapshot.blockId !== snapshot.blockId
+          || stored.snapshot.startCodePoint !== snapshot.startCodePoint
+          || stored.snapshot.endCodePoint !== snapshot.endCodePoint
+          || stored.snapshot.text !== snapshot.text) {
+          return false;
+        }
+
+        const current = createAiTextSelectionSnapshot(
+          blockId,
+          editor.getText(),
+          editor.state.doc.textBetween(0, stored.from, "\n", "\0"),
+          editor.state.doc.textBetween(stored.from, stored.to, "\n", "\0"),
+        );
+        if (!current
+          || current.startCodePoint !== snapshot.startCodePoint
+          || current.endCodePoint !== snapshot.endCodePoint
+          || current.text !== snapshot.text) {
+          return false;
+        }
+
+        editor.view.dispatch(editor.state.tr.insertText(result, stored.from, stored.to));
+        editor.commands.focus();
+        return true;
+      },
+    };
+    onAiEditorController(controller);
+    return () => onAiEditorController(null);
+  }, [blockId, editor, onAiEditorController, variant]);
+
+  useEffect(() => () => onAiSelectionChange?.(null), [onAiSelectionChange]);
 
   useEffect(() => {
     if (collaborationDocument) {

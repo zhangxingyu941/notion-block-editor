@@ -1,4 +1,4 @@
-import { FileDown, FileUp, History, Keyboard, LogOut, Mail, Menu, MessageSquare, PanelRight, Share2 } from "lucide-react";
+import { FileDown, FileUp, History, Keyboard, LogOut, Mail, Menu, MessageSquare, PanelRight, Share2, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -11,6 +11,8 @@ interface DocumentTopbarProps {
   collaborators: WorkspaceCollaborator[];
   collaborationState: CollaborationConnectionState;
   isContextOpen: boolean;
+  aiEnabled?: boolean;
+  isAiOpen?: boolean;
   isCommentsOpen: boolean;
   isHistoryOpen: boolean;
   isMembersOpen: boolean;
@@ -21,6 +23,7 @@ interface DocumentTopbarProps {
   markdownExportEnabled?: boolean;
   markdownImportEnabled?: boolean;
   onExportMarkdown?: () => void;
+  onToggleAi?: () => void;
   onImportMarkdown?: () => void;
   onOpenInvites?: () => void;
   onSignOut?: () => void;
@@ -43,6 +46,8 @@ export function DocumentTopbar({
   collaborators,
   collaborationState,
   isContextOpen,
+  aiEnabled = false,
+  isAiOpen = false,
   isCommentsOpen,
   isHistoryOpen,
   isMembersOpen,
@@ -53,6 +58,7 @@ export function DocumentTopbar({
   markdownExportEnabled = false,
   markdownImportEnabled = false,
   onExportMarkdown,
+  onToggleAi,
   onImportMarkdown,
   onOpenInvites,
   onSignOut,
@@ -149,6 +155,25 @@ export function DocumentTopbar({
             </TooltipTrigger>
             <TooltipContent>快捷键</TooltipContent>
           </Tooltip>
+
+          {aiEnabled && onToggleAi ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  aria-expanded={isAiOpen}
+                  aria-label={isAiOpen ? "Close AI tools" : "Open AI tools"}
+                  className="size-8"
+                  onClick={onToggleAi}
+                  size="icon"
+                  type="button"
+                  variant={isAiOpen ? "secondary" : "ghost"}
+                >
+                  <Sparkles aria-hidden="true" className="size-[17px]" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>AI Edit</TooltipContent>
+            </Tooltip>
+          ) : null}
 
           <Tooltip>
             <TooltipTrigger asChild>

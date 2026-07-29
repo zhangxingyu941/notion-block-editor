@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type {
   CollaborationConnectionState,
@@ -14,6 +14,13 @@ import type {
   EditorSessionUser,
 } from "../session/sessionTypes";
 import { BlockList } from "./BlockList";
+import { AiTextToolsPanel } from "../ai/AiTextToolsPanel";
+import {
+  selectionMatchesSource,
+  type AiGenerationBaseline,
+  type AiTextEditorController,
+  type AiTextSelectionSnapshot,
+} from "../ai/aiTextSelection";
 import { BlockSelectionToolbar, type BlockSelectionToolbarAction } from "./BlockSelectionToolbar";
 import { useBlockSelection } from "./useBlockSelection";
 import { getEditorShortcut, matchesEditorShortcut } from "../commands/editorShortcuts";
@@ -38,6 +45,7 @@ interface DocumentEditorProps {
   collaborationPresence: CollaborationPresence[];
   collaborationState: CollaborationConnectionState;
   document: EditorDocument;
+  documentRevision?: number;
   documentPublicId?: string;
   focusBlockId: string | null;
   inviteCount: number;
@@ -52,6 +60,7 @@ interface DocumentEditorProps {
   workspaceId: string;
   titleFocusRequest: number;
   onAddAfter: (blockId: string, type?: BlockType) => void;
+  onPrepareAiGeneration?: () => Promise<AiGenerationBaseline | null>;
   onBlockSelectionAction?: (action: BlockSelectionToolbarAction, blockIds: string[]) => boolean;
   onBlockSelectionTypeChange?: (type: BlockType, blockIds: string[]) => boolean;
   onBlockClipboardPaste?: (clipboardData: DataTransfer, targetBlockId: string) => boolean;
@@ -84,6 +93,7 @@ export function DocumentEditor({
   collaborationPresence,
   collaborationState,
   document,
+  documentRevision = 0,
   documentPublicId,
   focusBlockId,
   inviteCount,
@@ -98,6 +108,7 @@ export function DocumentEditor({
   workspaceId,
   titleFocusRequest,
   onAddAfter,
+  onPrepareAiGeneration,
   onBlockSelectionAction,
   onBlockSelectionTypeChange,
   onBlockClipboardPaste,
@@ -126,6 +137,8 @@ export function DocumentEditor({
   const [isCommentsOpen, setIsCommentsOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isContextOpen, setIsContextOpen] = useState(false);
+  const [isAiOpen, setIsAiOpen] = useState(false);
+  const [aiSelection, setAiSelection] = useState<AiTextSelectionSnapshot | null>(null);
   const [isMembersOpen, setIsMembersOpen] = useState(false);
   const [isShareOpen, setIsShareOpen] = useState(false);
   const [isShortcutOpen, setIsShortcutOpen] = useState(false);
@@ -134,6 +147,8 @@ export function DocumentEditor({
   const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
   const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
+  const documentRef = useRef(document);
+  const aiControllersRef = useRef(new Map<string, AiTextEditorController>());
   const blockSelection = useBlockSelection(document.blocks);
   const [blockSelectionAnchor, setBlockSelectionAnchor] = useState<{ left: number; top: number } | null>(null);
   const blockComments = useMemo(
@@ -156,6 +171,10 @@ export function DocumentEditor({
     () => createMarkdownTransferRepository(markdownTarget),
     [markdownTarget],
   );
+
+  useEffect(() => {
+    documentRef.current = document;
+  }, [document]);
 
   const exportMarkdown = async () => {
     setMarkdownTransferError("");
@@ -194,9 +213,36 @@ export function DocumentEditor({
 
   useEffect(() => {
     setIsContextOpen(false);
+    setIsAiOpen(false);
+    setAiSelection(null);
+    aiControllersRef.current.clear();
     setIsShortcutOpen(false);
     blockSelection.clear();
   }, [document.id]);
+
+  const applyAiResult = useCallback((
+    selection: AiTextSelectionSnapshot,
+    result: string,
+    baseline: AiGenerationBaseline,
+  ) => {
+    const currentDocument = documentRef.current;
+    if (documentRevision !== baseline.documentRevision
+      || currentDocument.updatedAt !== baseline.documentUpdatedAt) {
+      return false;
+    }
+    const block = currentDocument.blocks.find((item) => item.id === selection.blockId);
+    if (!block || !selectionMatchesSource(block.content, selection)) {
+      return false;
+    }
+    return aiControllersRef.current.get(selection.blockId)?.replaceIfCurrent(selection, result) ?? false;
+  }, [documentRevision]);
+
+  const replaceCurrentAiSelection = useCallback((result: string) => {
+    if (!aiSelection) return false;
+    const block = documentRef.current.blocks.find((item) => item.id === aiSelection.blockId);
+    if (!block || !selectionMatchesSource(block.content, aiSelection)) return false;
+    return aiControllersRef.current.get(aiSelection.blockId)?.replaceIfCurrent(aiSelection, result) ?? false;
+  }, [aiSelection]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -265,6 +311,8 @@ export function DocumentEditor({
         collaborators={collaborators}
         collaborationState={collaborationState}
         isContextOpen={isContextOpen}
+        aiEnabled={Boolean(onPrepareAiGeneration) && !isReadOnly}
+        isAiOpen={isAiOpen}
         isCommentsOpen={isCommentsOpen}
         isHistoryOpen={isHistoryOpen}
         isMembersOpen={isMembersOpen}
@@ -287,7 +335,17 @@ export function DocumentEditor({
         sessionUser={sessionUser}
         shareEnabled={Boolean(documentPublicId)}
         title={title}
-        onToggleContext={() => setIsContextOpen((current) => !current)}
+        onToggleContext={() => {
+          setIsContextOpen((current) => {
+            const next = !current;
+            if (next) setIsAiOpen(false);
+            return next;
+          });
+        }}
+        onToggleAi={() => {
+          setIsAiOpen((current) => !current);
+          setIsContextOpen(false);
+        }}
         onToggleComments={() => {
           setIsCommentsOpen((current) => !current);
           setIsHistoryOpen(false);
@@ -327,6 +385,14 @@ export function DocumentEditor({
               focusBlockId={focusBlockId}
               isReadOnly={isReadOnly}
               onAddAfter={onAddAfter}
+              onAiEditorController={(blockId, controller) => {
+                if (controller) {
+                  aiControllersRef.current.set(blockId, controller);
+                } else {
+                  aiControllersRef.current.delete(blockId);
+                }
+              }}
+              onAiSelectionChange={setAiSelection}
               onAddBlockComment={onAddBlockComment}
               onChangeBlockAssignee={onChangeBlockAssignee}
               onChangeBlockDueDate={onChangeBlockDueDate}
@@ -373,6 +439,16 @@ export function DocumentEditor({
           document={document}
           isOpen={isContextOpen}
           onClose={() => setIsContextOpen(false)}
+        />
+        <AiTextToolsPanel
+          documentId={document.id}
+          isOpen={isAiOpen}
+          onApplyResult={applyAiResult}
+          onClose={() => setIsAiOpen(false)}
+          onPrepareGeneration={onPrepareAiGeneration}
+          onReplaceCurrentSelection={replaceCurrentAiSelection}
+          selection={aiSelection}
+          workspaceId={workspaceId}
         />
         <BlockSelectionToolbar
           anchor={blockSelectionAnchor}
