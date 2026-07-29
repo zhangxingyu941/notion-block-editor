@@ -193,6 +193,40 @@ describe("AiOrchestrator", () => {
     });
     expect(context.runStore.createRun).not.toHaveBeenCalled();
   });
+
+  it("runs embeddings through admission, quota settlement, and embedding model run metadata", async () => {
+    const context = createContext();
+    context.provider.embed.mockResolvedValue({
+      usage: { inputTokens: 4, outputTokens: 0 },
+      vectors: [[0.25, 0.75]],
+    });
+
+    await expect(context.orchestrator.embed({
+      idempotencyKey: "index-key",
+      operation: "index",
+      requestHash: "index-hash",
+      sourceDocumentId: "document-1",
+      texts: ["发布窗口"],
+      userId: "user-1",
+      workspaceId: "workspace-1",
+    }, new AbortController().signal)).resolves.toEqual({
+      usage: { inputTokens: 4, outputTokens: 0 },
+      vectors: [[0.25, 0.75]],
+    });
+    expect(context.runStore.createRun).toHaveBeenCalledWith(expect.objectContaining({
+      modelId: "embedding-test",
+      operation: "index",
+    }));
+    expect(context.provider.embed).toHaveBeenCalledWith(
+      { texts: ["发布窗口"] },
+      expect.any(AbortSignal),
+    );
+    expect(context.quota.settle).toHaveBeenCalledWith(expect.objectContaining({
+      inputTokens: 4,
+      outputTokens: 0,
+      status: "succeeded",
+    }));
+  });
 });
 
 function createContext(options: {

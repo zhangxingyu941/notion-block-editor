@@ -286,6 +286,33 @@ export class PostgresDocumentStore {
     return this.readDocumentSnapshot(this.pool, access);
   }
 
+  async loadWorkspaceDocumentForIndex(
+    workspaceId: string,
+    documentId: string,
+  ): Promise<Pick<DocumentSnapshot, "document" | "revision"> | null> {
+    const result = await this.pool.query(
+      `SELECT public_id, access_mode
+       FROM editor_documents
+       WHERE workspace_id = $1 AND id = $2`,
+      [workspaceId, documentId],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+
+    const snapshot = await this.readDocumentSnapshot(this.pool, {
+      accessMode: row.access_mode as DocumentAccessMode,
+      canManage: false,
+      canRead: true,
+      canWrite: false,
+      documentId,
+      publicId: String(row.public_id),
+      role: "viewer",
+      source: "workspace",
+      workspaceId,
+    });
+    return { document: snapshot.document, revision: snapshot.revision };
+  }
+
   private async readDocumentSnapshot(
     executor: Pick<Pool, "query">,
     access: DocumentAccess,

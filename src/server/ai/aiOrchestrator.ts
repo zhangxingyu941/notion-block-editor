@@ -9,7 +9,7 @@ import {
 import type { AiAdmissionLease, AiAdmissionLimiter } from "./redisAiAdmissionLimiter";
 import type { AiQuotaStore } from "./postgresAiQuotaStore";
 import type { AiRun, AiRunStore } from "./postgresAiRunStore";
-import type { AiOperation, AiProvider, AiUsage } from "./aiTypes";
+import type { AiEmbeddingResult, AiOperation, AiProvider, AiUsage } from "./aiTypes";
 import type { AiMetrics, AiRequestOutcome } from "./aiMetrics";
 
 type AiRunEvent = { operation: AiOperation; runId: string; type: "run" };
@@ -49,6 +49,16 @@ export interface AiObjectStreamRequest<T> extends AiStreamRequest {
   schema: Record<string, unknown>;
   schemaName: string;
   validate(value: unknown): T;
+}
+
+export interface AiEmbeddingRequest {
+  idempotencyKey: string;
+  operation: Extract<AiOperation, "ask" | "index">;
+  requestHash: string;
+  sourceDocumentId: string | null;
+  texts: string[];
+  userId: string;
+  workspaceId: string;
 }
 
 interface AiOrchestratorDependencies {
@@ -266,6 +276,131 @@ export class AiOrchestrator {
     }
   }
 
+  async embed(
+    request: AiEmbeddingRequest,
+    externalSignal: AbortSignal,
+  ): Promise<AiEmbeddingResult> {
+    validateEmbeddingRequest(request, this.config);
+    const now = this.now();
+    let run: AiRun | null = null;
+    let ownsRunLifecycle = false;
+    let lease: AiAdmissionLease | null = null;
+    let registration: AiRunCancellationRegistration | null = null;
+    let latestUsage: AiUsage | undefined;
+    let activeStreamRecorded = false;
+    let providerStarted = false;
+    let requestRecorded = false;
+
+    try {
+      const created = await this.runStore.createRun({
+        expiresAt: now + this.config.requestTimeoutMs + 60_000,
+        idempotencyKey: request.idempotencyKey,
+        modelId: this.config.embeddingModel,
+        operation: request.operation,
+        requestHash: request.requestHash,
+        runId: this.createRunId(),
+        sourceBlockId: null,
+        sourceDocumentId: request.sourceDocumentId,
+        startedAt: now,
+        userId: request.userId,
+        workspaceId: request.workspaceId,
+      });
+      run = created.run;
+      ownsRunLifecycle = created.created;
+      if (!created.created) throw new AiDomainError("source_changed");
+
+      lease = await this.admission.acquire({
+        maxConcurrentStreams: this.config.limits.maxConcurrentStreamsPerUser,
+        requestsPerMinute: this.config.limits.requestsPerMinutePerUser,
+        runId: run.id,
+        userId: request.userId,
+      });
+      const reservedTokens = estimateTokens(request.texts.join("\n"));
+      await this.quota.reserve({
+        now,
+        runId: run.id,
+        tokens: reservedTokens,
+        userLimit: this.config.limits.dailyTokensPerUser,
+        workspaceLimit: this.config.limits.dailyTokensPerWorkspace,
+      });
+      run = await this.runStore.markRunning(
+        run.id,
+        this.now() + this.config.requestTimeoutMs + 60_000,
+      );
+      if (isTerminal(run.status)) throw new AiRunCancelledError();
+      await lease.refresh();
+      registration = this.cancellationRegistry.register(run.id, externalSignal);
+      this.metrics.activeStreams.inc();
+      activeStreamRecorded = true;
+      if (registration.signal.aborted) {
+        throw registration.signal.reason ?? new AiRunCancelledError();
+      }
+
+      providerStarted = true;
+      const result = await this.provider.embed({ texts: request.texts }, registration.signal);
+      latestUsage = result.usage;
+      const settled = await this.quota.settle({
+        finishedAt: this.now(),
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        runId: run.id,
+        status: "succeeded",
+      });
+      if (settled.status === "cancelled") throw new AiRunCancelledError();
+      if (settled.status !== "succeeded") {
+        throw new AiDomainError(settled.errorCode ?? "provider_unavailable");
+      }
+      this.metrics.tokens(request.operation, "input", result.usage.inputTokens);
+      this.metrics.tokens(request.operation, "output", result.usage.outputTokens);
+      this.metrics.request(request.operation, "success", elapsedSeconds(this.now(), now));
+      requestRecorded = true;
+      return result;
+    } catch (error) {
+      const cancelled = externalSignal.aborted
+        || registration?.signal.aborted
+        || error instanceof AiRunCancelledError;
+      const stableError = cancelled
+        ? new AiDomainError("provider_unavailable")
+        : normalizeError(error);
+      if (run && ownsRunLifecycle) {
+        const usage = latestUsage ?? {
+          inputTokens: estimateTokens(request.texts.join("\n")),
+          outputTokens: 0,
+        };
+        try {
+          await this.quota.settle({
+            ...(cancelled ? {} : { errorCode: stableError.code }),
+            finishedAt: this.now(),
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            runId: run.id,
+            status: cancelled ? "cancelled" : "failed",
+          });
+        } catch {
+          // Expired reservation cleanup provides the final recovery path.
+        }
+        if (providerStarted) {
+          this.metrics.tokens(request.operation, "input", usage.inputTokens);
+          this.metrics.tokens(request.operation, "output", usage.outputTokens);
+        }
+      }
+      this.metrics.request(
+        request.operation,
+        metricOutcome(cancelled, stableError.code),
+        elapsedSeconds(this.now(), now),
+      );
+      requestRecorded = true;
+      throw stableError;
+    } finally {
+      registration?.unregister();
+      await lease?.release();
+      if (activeStreamRecorded) this.metrics.activeStreams.dec();
+      if (!requestRecorded && run && ownsRunLifecycle) {
+        this.metrics.request(request.operation, "failed", elapsedSeconds(this.now(), now));
+      }
+    }
+  }
+
   async *streamObject<T>(
     request: AiObjectStreamRequest<T>,
     externalSignal: AbortSignal,
@@ -443,6 +578,18 @@ function validateRequest(request: AiStreamRequest, config: EnabledAiConfig) {
     || !Number.isSafeInteger(request.maxOutputTokens)
     || request.maxOutputTokens <= 0
     || request.maxOutputTokens > config.limits.maxOutputTokens) {
+    throw new AiDomainError("invalid_model_output");
+  }
+}
+
+function validateEmbeddingRequest(request: AiEmbeddingRequest, config: EnabledAiConfig) {
+  const inputLength = codePointLength(request.texts.join("\n"));
+  if (inputLength > config.limits.maxInputChars) {
+    throw new AiDomainError("input_too_large");
+  }
+  if (!request.idempotencyKey || !request.requestHash || !request.userId || !request.workspaceId
+    || request.texts.length === 0
+    || request.texts.some((text) => !text) || (request.operation !== "ask" && request.operation !== "index")) {
     throw new AiDomainError("invalid_model_output");
   }
 }

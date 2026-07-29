@@ -6,6 +6,7 @@ import { BackgroundJobPayloadCipher } from "../src/server/backgroundJobPayloadCi
 import {
   BackgroundJobWorker,
   parseBackgroundJobConcurrency,
+  type BackgroundJobHandler,
 } from "../src/server/backgroundJobWorker";
 import { PostgresBackgroundJobQueue } from "../src/server/backgroundJobQueue";
 import { createDatabasePool } from "../src/server/database/pool";
@@ -15,6 +16,9 @@ import { WorkspaceInviteDeliveryJobHandler } from "../src/server/workspaceInvite
 import { WORKSPACE_INVITE_DELIVERY_JOB_TYPE } from "../src/server/workspaceInviteDeliveryJobs";
 import { createWorkspaceInviteMailerFromEnvironment } from "../src/server/workspaceInviteMailer";
 import { WorkspaceInviteTokenService } from "../src/server/workspaceInviteTokens";
+import { createPostgresServices } from "../src/server/applicationServices";
+import { AiDocumentIndexJobHandler } from "../src/server/ai/aiDocumentIndexJobHandler";
+import { AI_DOCUMENT_INDEX_JOB_TYPE } from "../src/server/ai/aiDocumentIndexJobs";
 
 const production = process.env.NODE_ENV === "production";
 const secret = process.env.AUTH_HASH_SECRET?.trim()
@@ -30,6 +34,7 @@ new URL(appUrl);
 
 const pool = createDatabasePool();
 const queue = new PostgresBackgroundJobQueue(pool);
+const services = createPostgresServices(pool);
 const aiQuotaCleanup = new AiQuotaCleanupScheduler({
   logger: {
     error(event, details) {
@@ -40,7 +45,12 @@ const aiQuotaCleanup = new AiQuotaCleanupScheduler({
 });
 const workerMetrics = createWorkerMetrics({
   queue,
-  registeredJobTypes: new Set([WORKSPACE_INVITE_DELIVERY_JOB_TYPE]),
+  registeredJobTypes: new Set([
+    WORKSPACE_INVITE_DELIVERY_JOB_TYPE,
+    ...(services.aiOrchestrator && services.aiDocumentIndexJobs
+      ? [AI_DOCUMENT_INDEX_JOB_TYPE]
+      : []),
+  ]),
 });
 const metricsServer = await startServiceMetricsServer({
   port: Number(process.env.WORKER_METRICS_PORT ?? "9464"),
@@ -56,9 +66,25 @@ const invitationHandler = new WorkspaceInviteDeliveryJobHandler({
   pool,
   tokenService: new WorkspaceInviteTokenService(secret),
 });
+const documentIndexHandler = services.aiOrchestrator && services.aiDocumentIndexJobs
+  ? new AiDocumentIndexJobHandler({
+    documents: services.documentStore,
+    embeddingModel: services.aiConfig.embeddingModel,
+    indexJobs: services.aiDocumentIndexJobs,
+    indexStore: services.aiDocumentIndexStore,
+    orchestrator: services.aiOrchestrator,
+    pool,
+  })
+  : null;
+const handlers = new Map<string, BackgroundJobHandler>([
+  [WORKSPACE_INVITE_DELIVERY_JOB_TYPE, invitationHandler],
+  ...(documentIndexHandler
+    ? [[AI_DOCUMENT_INDEX_JOB_TYPE, documentIndexHandler] as const]
+    : []),
+]);
 const worker = new BackgroundJobWorker({
   concurrency: parseBackgroundJobConcurrency(process.env.BACKGROUND_JOB_CONCURRENCY),
-  handlers: new Map([[WORKSPACE_INVITE_DELIVERY_JOB_TYPE, invitationHandler]]),
+  handlers,
   logger: {
     error(event, details) {
       console.error(JSON.stringify({ event, ...details }));
@@ -83,4 +109,5 @@ process.once("SIGTERM", () => void shutdown());
 
 console.log(`background job worker started: ${worker.workerId}`);
 await aiQuotaCleanup.start();
+await documentIndexHandler?.enqueueStaleDocuments();
 await worker.start();
