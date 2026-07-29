@@ -24,10 +24,25 @@ import { BlockClipboardPasteService } from "./blockClipboardPasteService";
 import { BackgroundJobPayloadCipher } from "./backgroundJobPayloadCipher";
 import { PostgresBackgroundJobQueue } from "./backgroundJobQueue";
 import { WorkspaceInviteDeliveryJobProducer } from "./workspaceInviteDeliveryJobs";
+import { readAiConfig } from "./ai/aiConfig";
+import { AiOrchestrator } from "./ai/aiOrchestrator";
+import { AiRunCancellationRegistry } from "./ai/aiRunCancellationRegistry";
+import { OpenAiCompatibleProvider } from "./ai/openAiCompatibleProvider";
+import { PostgresAiQuotaStore } from "./ai/postgresAiQuotaStore";
+import { PostgresAiRunStore } from "./ai/postgresAiRunStore";
+import { createRedisAiAdmissionLimiter } from "./ai/redisAiAdmissionLimiter";
 
 let workspaceInviteLimiter: WorkspaceInviteRateLimiter | null = null;
+const aiCancellationRegistry = new AiRunCancellationRegistry();
 
-export function createPostgresServices(pool: Pool = getDatabasePool()) {
+interface CreatePostgresServicesOptions {
+  aiEnvironment?: Record<string, string | undefined>;
+}
+
+export function createPostgresServices(
+  pool: Pool = getDatabasePool(),
+  options: CreatePostgresServicesOptions = {},
+) {
   const workspaceStore = new PostgresWorkspaceStore(pool);
   const documentAuthorization = new DocumentAuthorizationService(
     new PostgresDocumentAuthorizationRecords(pool),
@@ -79,8 +94,39 @@ export function createPostgresServices(pool: Pool = getDatabasePool()) {
     redisUrl: process.env.REDIS_URL,
   });
   const workspaceInviteMailer = createWorkspaceInviteMailerFromEnvironment();
+  const aiEnvironment = options.aiEnvironment ?? process.env;
+  const aiConfig = readAiConfig(aiEnvironment);
+  const aiRunStore = new PostgresAiRunStore(pool);
+  const aiQuotaStore = new PostgresAiQuotaStore(pool);
+  const aiProvider = aiConfig.enabled
+    ? new OpenAiCompatibleProvider(aiConfig)
+    : null;
+  const aiAdmissionLimiter = aiConfig.enabled
+    ? createRedisAiAdmissionLimiter({
+      hashSecret: aiEnvironment.AUTH_HASH_SECRET?.trim()
+        || aiConfig.apiKey,
+      redisUrl: aiConfig.redisUrl,
+    })
+    : null;
+  const aiOrchestrator = aiConfig.enabled && aiProvider && aiAdmissionLimiter
+    ? new AiOrchestrator({
+      admission: aiAdmissionLimiter,
+      cancellationRegistry: aiCancellationRegistry,
+      config: aiConfig,
+      provider: aiProvider,
+      quota: aiQuotaStore,
+      runStore: aiRunStore,
+    })
+    : null;
 
   return {
+    aiAdmissionLimiter,
+    aiCancellationRegistry,
+    aiConfig,
+    aiOrchestrator,
+    aiProvider,
+    aiQuotaStore,
+    aiRunStore,
     authStore,
     attachmentStore,
     backgroundJobPayloadCipher,

@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const routeTemplates = {
+  "ai/capabilities/route.ts": "/api/ai/capabilities",
+  "ai/runs/[runId]/route.ts": "/api/ai/runs/[runId]",
   "auth/credential-challenge/route.ts": "/api/auth/credential-challenge",
   "auth/oauth/config/route.ts": "/api/auth/oauth/config",
   "auth/oauth/github/callback/route.ts": "/api/auth/oauth/github/callback",

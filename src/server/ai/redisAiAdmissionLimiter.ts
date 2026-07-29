@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { createClient } from "redis";
 import { AiDomainError } from "./aiErrors";
 
 const RATE_WINDOW_MS = 60_000;
@@ -127,6 +128,24 @@ export class RedisAiAdmissionLimiter implements AiAdmissionLimiter {
     });
     await this.connectPromise;
   }
+}
+
+export function createRedisAiAdmissionLimiter({
+  hashSecret,
+  redisUrl,
+}: {
+  hashSecret: string;
+  redisUrl: string;
+}) {
+  const client = createClient({
+    socket: {
+      connectTimeout: 1000,
+      reconnectStrategy: false,
+    },
+    url: redisUrl,
+  });
+  client.on("error", () => undefined);
+  return new RedisAiAdmissionLimiter(client as RedisAiAdmissionClient, hashSecret);
 }
 
 function digest(secret: string, value: string) {
