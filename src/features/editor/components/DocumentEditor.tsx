@@ -15,6 +15,7 @@ import type {
 } from "../session/sessionTypes";
 import { BlockList } from "./BlockList";
 import { AiTextToolsPanel } from "../ai/AiTextToolsPanel";
+import type { AiWorkspaceQaSource } from "../ai/aiWorkspaceQaClient";
 import {
   selectionMatchesSource,
   type AiGenerationBaseline,
@@ -62,6 +63,7 @@ interface DocumentEditorProps {
   titleFocusRequest: number;
   onAddAfter: (blockId: string, type?: BlockType) => void;
   onAiTaskCommitted?: (snapshot: DocumentSnapshot) => void;
+  onOpenAiWorkspaceQaSource?: (source: Pick<AiWorkspaceQaSource, "blockId" | "documentId">) => void;
   onPrepareAiGeneration?: () => Promise<AiGenerationBaseline | null>;
   onBlockSelectionAction?: (action: BlockSelectionToolbarAction, blockIds: string[]) => boolean;
   onBlockSelectionTypeChange?: (type: BlockType, blockIds: string[]) => boolean;
@@ -111,6 +113,7 @@ export function DocumentEditor({
   titleFocusRequest,
   onAddAfter,
   onAiTaskCommitted,
+  onOpenAiWorkspaceQaSource,
   onPrepareAiGeneration,
   onBlockSelectionAction,
   onBlockSelectionTypeChange,
@@ -314,7 +317,7 @@ export function DocumentEditor({
         collaborators={collaborators}
         collaborationState={collaborationState}
         isContextOpen={isContextOpen}
-        aiEnabled={Boolean(onPrepareAiGeneration) && !isReadOnly}
+        aiEnabled={Boolean(onPrepareAiGeneration) && (!isReadOnly || Boolean(onOpenAiWorkspaceQaSource))}
         isAiOpen={isAiOpen}
         isCommentsOpen={isCommentsOpen}
         isHistoryOpen={isHistoryOpen}
@@ -450,6 +453,7 @@ export function DocumentEditor({
           isReadOnly={isReadOnly}
           onApplyResult={applyAiResult}
           onClose={() => setIsAiOpen(false)}
+          onOpenWorkspaceQaSource={onOpenAiWorkspaceQaSource}
           onPrepareGeneration={onPrepareAiGeneration}
           onReplaceCurrentSelection={replaceCurrentAiSelection}
           onTaskCommitted={onAiTaskCommitted ? (snapshot) => {

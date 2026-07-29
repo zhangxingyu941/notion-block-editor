@@ -123,6 +123,7 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
         onSignOut={onSignOut}
         onWorkspaceChange={session.updateContent}
         onPrepareAiGeneration={mode === "database" ? session.prepareAiGeneration : undefined}
+        workspaceQaEnabled={mode === "database"}
         documentPublicId={session.snapshot.documentPublicIds?.[session.snapshot.content.activeDocumentId]}
         documentRevision={session.snapshot.documentRevisions?.[session.snapshot.content.activeDocumentId]}
         documentCanWrite={session.activeDocumentCanWrite}

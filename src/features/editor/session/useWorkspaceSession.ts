@@ -313,12 +313,18 @@ export function useWorkspaceSession(
     updater: (current: EditorWorkspace) => EditorWorkspace,
   ) => {
     const current = currentRef.current;
-    if (!current || !current.canWrite) {
+    if (!current) {
       return;
     }
 
     const content = updater(current.content);
     const activeDocumentChanged = content.activeDocumentId !== current.content.activeDocumentId;
+    const readonlyNavigation = !current.canWrite
+      && activeDocumentChanged
+      && content.documents === current.content.documents;
+    if (!current.canWrite && !readonlyNavigation) {
+      return;
+    }
     const selectedDocumentPublicId = current.documentPublicIds[content.activeDocumentId];
     const shouldLoadSelectedDocument = activeDocumentChanged
       && repository.target === "remote"
@@ -328,12 +334,12 @@ export function useWorkspaceSession(
       ...current,
       canWrite: shouldLoadSelectedDocument ? false : current.canWrite,
       content,
-      revision: current.revision + 1,
+      revision: readonlyNavigation ? current.revision : current.revision + 1,
     };
     setSnapshot((currentSnapshot) => currentSnapshot?.summary.id === current.workspaceId
       ? { ...currentSnapshot, content }
       : currentSnapshot);
-    setSaveStatus("unsaved");
+    setSaveStatus(readonlyNavigation ? "readonly" : "unsaved");
     setError("");
     if (shouldLoadSelectedDocument && documentRepository && selectedDocumentPublicId) {
       setActiveDocumentCanWrite(false);
@@ -382,7 +388,7 @@ export function useWorkspaceSession(
       );
       return;
     }
-    scheduleSave();
+    if (!readonlyNavigation) scheduleSave();
   }, [documentRepository, repository.target, scheduleSave]);
 
   const reload = useCallback(async () => {

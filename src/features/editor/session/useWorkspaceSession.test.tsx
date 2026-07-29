@@ -403,6 +403,60 @@ describe("useWorkspaceSession", () => {
     );
   });
 
+  it("loads a selected readable document from a readonly session without saving navigation", async () => {
+    const workspace = createSnapshot("workspace-a", "Alpha", "viewer", 1000);
+    const initialDocument = workspace.content.documents[0];
+    const expandedContent = createWorkspaceDocument(workspace.content, 2000, { title: "Source document" });
+    const sourceDocument = expandedContent.documents.find((document) => document.id !== initialDocument.id)!;
+    workspace.content = { ...expandedContent, activeDocumentId: initialDocument.id };
+    workspace.documentPublicIds = {
+      [initialDocument.id]: "public-document-a",
+      [sourceDocument.id]: "public-document-b",
+    };
+    const initialAccess = {
+      ...documentAccess(initialDocument.id, "public-document-a"),
+      canWrite: false,
+      role: "viewer" as const,
+      source: "workspace" as const,
+    };
+    workspace.activeDocumentAccess = initialAccess;
+    const repository = createRepository({
+      catalog: createCatalog(workspace.summary),
+      snapshots: { "workspace-a": workspace },
+      target: "remote",
+    });
+    const initialSnapshot = {
+      access: initialAccess,
+      document: initialDocument,
+      revision: 1,
+    };
+    const sourceSnapshot = {
+      access: {
+        ...documentAccess(sourceDocument.id, "public-document-b"),
+        canWrite: false,
+        role: "viewer" as const,
+        source: "workspace" as const,
+      },
+      document: sourceDocument,
+      revision: 1,
+    };
+    const documentRepository = createDocumentRepository(initialSnapshot);
+    vi.mocked(documentRepository.load).mockImplementation((publicId) => Promise.resolve(
+      publicId === "public-document-b" ? sourceSnapshot : initialSnapshot,
+    ));
+    const { result } = renderHook(() => useWorkspaceSession(repository, documentRepository));
+    await waitFor(() => expect(result.current.snapshot?.summary.id).toBe("workspace-a"));
+
+    act(() => {
+      result.current.updateContent((current) => ({ ...current, activeDocumentId: sourceDocument.id }));
+    });
+
+    await waitFor(() => expect(result.current.snapshot?.content.activeDocumentId).toBe(sourceDocument.id));
+    expect(documentRepository.load).toHaveBeenCalledWith("public-document-b");
+    expect(documentRepository.save).not.toHaveBeenCalled();
+    expect(result.current.saveStatus).toBe("readonly");
+  });
+
   it("keeps the snapshot empty when the initial catalog load fails", async () => {
     const workspaceA = createSnapshot("workspace-a", "Alpha", "owner", 1000);
     const repository = createRepository({

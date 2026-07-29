@@ -47,9 +47,7 @@ const workerMetrics = createWorkerMetrics({
   queue,
   registeredJobTypes: new Set([
     WORKSPACE_INVITE_DELIVERY_JOB_TYPE,
-    ...(services.aiOrchestrator && services.aiDocumentIndexJobs
-      ? [AI_DOCUMENT_INDEX_JOB_TYPE]
-      : []),
+    AI_DOCUMENT_INDEX_JOB_TYPE,
   ]),
 });
 const metricsServer = await startServiceMetricsServer({
@@ -76,11 +74,14 @@ const documentIndexHandler = services.aiOrchestrator && services.aiDocumentIndex
     pool,
   })
   : null;
+const disabledDocumentIndexHandler: BackgroundJobHandler = {
+  async execute() {
+    return { status: "cancelled" };
+  },
+};
 const handlers = new Map<string, BackgroundJobHandler>([
   [WORKSPACE_INVITE_DELIVERY_JOB_TYPE, invitationHandler],
-  ...(documentIndexHandler
-    ? [[AI_DOCUMENT_INDEX_JOB_TYPE, documentIndexHandler] as const]
-    : []),
+  [AI_DOCUMENT_INDEX_JOB_TYPE, documentIndexHandler ?? disabledDocumentIndexHandler],
 ]);
 const worker = new BackgroundJobWorker({
   concurrency: parseBackgroundJobConcurrency(process.env.BACKGROUND_JOB_CONCURRENCY),

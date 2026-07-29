@@ -5,6 +5,8 @@ import type { EditorDocument } from "../model/block";
 import type { DocumentSnapshot } from "../persistence/documentRepository";
 import type { DatabaseWorkspaceMember } from "../session/sessionTypes";
 import { AiTaskExtractionPanel } from "./AiTaskExtractionPanel";
+import { AiWorkspaceQaPanel } from "./AiWorkspaceQaPanel";
+import type { AiWorkspaceQaSource } from "./aiWorkspaceQaClient";
 import {
   createAiTextTransformClient,
   type AiTextTransformOperation,
@@ -29,6 +31,7 @@ interface AiTextToolsPanelProps {
   onClose: () => void;
   onPrepareGeneration?: () => Promise<AiGenerationBaseline | null>;
   onReplaceCurrentSelection: (result: string) => boolean;
+  onOpenWorkspaceQaSource?: (source: Pick<AiWorkspaceQaSource, "blockId" | "documentId">) => void;
   onTaskCommitted?: (snapshot: DocumentSnapshot) => void;
   selection: AiTextSelectionSnapshot | null;
   workspaceId: string;
@@ -36,7 +39,7 @@ interface AiTextToolsPanelProps {
 }
 
 type PanelStatus = "idle" | "streaming" | "result" | "conflict" | "error" | "applied";
-type AiWorkbenchTab = "text" | "tasks";
+type AiWorkbenchTab = "text" | "tasks" | "qa";
 
 const OPERATIONS: Array<{ label: string; operation: AiTextTransformOperation }> = [
   { label: "Rewrite", operation: "rewrite" },
@@ -63,6 +66,7 @@ export function AiTextToolsPanel({
   isReadOnly,
   onApplyResult,
   onClose,
+  onOpenWorkspaceQaSource,
   onPrepareGeneration,
   onReplaceCurrentSelection,
   onTaskCommitted,
@@ -85,6 +89,7 @@ export function AiTextToolsPanel({
   const [isAvailable, setIsAvailable] = useState<boolean | null>(null);
   const [activeTab, setActiveTab] = useState<AiWorkbenchTab>("text");
   const taskToolsEnabled = Boolean(onTaskCommitted && onPrepareGeneration && !isReadOnly);
+  const workspaceQaEnabled = Boolean(onOpenWorkspaceQaSource);
 
   useEffect(() => {
     if (!isOpen || !onPrepareGeneration) {
@@ -109,8 +114,11 @@ export function AiTextToolsPanel({
   useEffect(() => () => controllerRef.current?.abort(), []);
 
   useEffect(() => {
-    if (!taskToolsEnabled && activeTab === "tasks") setActiveTab("text");
-  }, [activeTab, taskToolsEnabled]);
+    if ((activeTab === "tasks" && !taskToolsEnabled)
+      || (activeTab === "qa" && !workspaceQaEnabled)) {
+      setActiveTab("text");
+    }
+  }, [activeTab, taskToolsEnabled, workspaceQaEnabled]);
 
   const start = async (operation: AiTextTransformOperation) => {
     if (!selection || !onPrepareGeneration || status === "streaming"
@@ -235,9 +243,27 @@ export function AiTextToolsPanel({
             提取任务
           </Button>
         ) : null}
+        {workspaceQaEnabled ? (
+          <Button
+            aria-selected={activeTab === "qa"}
+            onClick={() => setActiveTab("qa")}
+            role="tab"
+            size="sm"
+            type="button"
+            variant={activeTab === "qa" ? "secondary" : "ghost"}
+          >
+            问答
+          </Button>
+        ) : null}
       </div>
 
-      {activeTab === "tasks" && onTaskCommitted ? (
+      {activeTab === "qa" && onOpenWorkspaceQaSource ? (
+        <AiWorkspaceQaPanel
+          isAvailable={isAvailable === true}
+          onOpenSource={onOpenWorkspaceQaSource}
+          workspaceId={workspaceId}
+        />
+      ) : activeTab === "tasks" && onTaskCommitted ? (
         <AiTaskExtractionPanel
           document={document}
           isAvailable={isAvailable === true}

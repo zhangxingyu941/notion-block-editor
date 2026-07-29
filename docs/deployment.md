@@ -71,7 +71,7 @@ pnpm auth:keygen
 
 ### AI 生产边界
 
-M10.1 只交付服务端 Provider、运行编排、配额、取消、指标和能力 API，不开放文本改写、任务提取或文档问答入口。`AI_ENABLED=true` 只有在 `AI_BASE_URL`、`AI_API_KEY`、两个模型名和 `REDIS_URL` 都有效时才会启用；生产 `AI_BASE_URL` 必须使用 HTTPS，且不能由任何请求参数覆盖。
+当前 AI 工作台提供文本改写、任务提取和带可信来源的工作区问答入口；所有请求仍由服务端 Provider、运行编排、配额、取消、指标和能力 API 统一约束。`AI_ENABLED=true` 只有在 `AI_BASE_URL`、`AI_API_KEY`、两个模型名和 `REDIS_URL` 都有效时才会启用；生产 `AI_BASE_URL` 必须使用 HTTPS，且不能由任何请求参数覆盖。
 
 Provider 只能由 Web 服务端访问。不得把 `AI_API_KEY`、Provider URL、模型名或内部提示词注入 `NEXT_PUBLIC_*`、浏览器代码、前端日志或 API 响应。M10.1 默认不在数据库、日志或指标中保存提示词、文档正文、模型答案或 Provider 原始响应；`ai_generation_runs` 只保留状态、稳定错误码、Token 用量和运行元数据。
 
@@ -84,6 +84,16 @@ Redis 并发租约为 `AI_REQUEST_TIMEOUT_MS + 60000` 毫秒，避免长请求�
 后台 worker 在启动时和之后每 60 秒执行一次过期配额清理，每轮最多 100 条。每条 run 使用独立事务和 `FOR UPDATE SKIP LOCKED`，既支持多 worker 分摊，也避免一个批次交错锁定多组 usage 行。生产部署不能只运行 Web 而长期停用 worker，否则异常中断留下的预留只能在 worker 恢复后释放。
 
 部署者必须独立审核供应商合同、区域、子处理方、数据保留期限、删除机制以及“不用于训练”的承诺和账户配置。本项目的代码级脱敏不能替代供应商侧合规审查。启用前还应根据预算调整用户/工作区每日配额、每分钟请求数和并发流限制，并确认告警覆盖失败率、首 Token 延迟和 Token 用量。
+
+### M10.4 AI 工作区问答
+
+语义问答依赖异步文档索引，因此 Web 与 `worker` 必须使用相同的 `AI_ENABLED`、Provider、聊天模型、embedding 模型、限额、超时和 `REDIS_URL` 配置。启用时应先确保 `worker` 已运行；它会在启动时扫描未索引或模型已变更的当前文档版本，并按文档写入后的后台任务建立索引。
+
+问答只检索当前用户在当前工作区可读取、且 revision 与 embedding 模型均匹配的文本块。答案流中的来源由服务端确定，浏览器不会提交来源、向量或文档正文。没有可用索引但仍有待处理文档时，API 返回 `indexing`；没有可信依据时返回 `no_grounding`，两种情况都不会调用聊天模型。
+
+设置 `AI_ENABLED=false` 会拒绝新的问答请求并停止新的索引投递，不删除已有 embedding 或业务文档。worker 会取消历史遗留的 `ai.document-index` 队列任务，而不是把它们记为未知任务失败；重新启用后，启动扫描会为当前 revision 重新投递所需任务。
+
+embedding 会将可转换文本发送给配置的 AI Provider。启用前仍须独立完成供应商合同、区域、数据保留、删除机制和“不用于训练”等合规审查；不要将文档正文、提问、回答、向量或 `AI_API_KEY` 写入日志、指标标签、告警摘要或工单。
 
 ## 3. 启动与验证
 

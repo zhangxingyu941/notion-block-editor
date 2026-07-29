@@ -119,6 +119,7 @@ interface EditorPageProps {
   onMarkdownImported?: () => Promise<void> | void;
   onOpenInvites?: () => void;
   onPrepareAiGeneration?: () => Promise<AiGenerationBaseline | null>;
+  workspaceQaEnabled?: boolean;
   onSignOut?: () => void;
   onWorkspaceChange: (updater: (current: EditorWorkspace) => EditorWorkspace) => void;
   documentPublicId?: string;
@@ -143,6 +144,7 @@ export function EditorPage({
   onMarkdownImported,
   onOpenInvites,
   onPrepareAiGeneration,
+  workspaceQaEnabled = false,
   onSignOut,
   onWorkspaceChange,
   documentPublicId,
@@ -205,6 +207,18 @@ export function EditorPage({
     [workspace],
   );
   const workspaceTasks = workspace ? getWorkspaceTasks(workspace) : [];
+
+  useEffect(() => {
+    if (!activeDocument || !focusBlockId) return;
+    const timer = window.setTimeout(() => {
+      document.querySelector<HTMLElement>(`[data-testid="block-row-${focusBlockId}"]`)?.scrollIntoView?.({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeDocument, focusBlockId]);
+
   const mentionSearchFn = useMentionSearchFn({
     documents: workspace?.documents ?? [],
     members: workspaceMembers,
@@ -259,15 +273,12 @@ export function EditorPage({
       setFocusBlockId(blockId);
       onWorkspaceChange((current) => switchActiveDocument(current, documentId, Date.now()));
     });
-
-    window.setTimeout(() => {
-      document.querySelector<HTMLElement>(`[data-testid="block-row-${blockId}"]`)?.scrollIntoView?.({
-        behavior: "smooth",
-        block: "center",
-      });
-    }, 0);
     setIsSidebarOpen(false);
   }, []);
+
+  const handleOpenWorkspaceQaSource = useCallback((source: { blockId: string; documentId: string }) => {
+    handleSelectTask(source.documentId, source.blockId);
+  }, [handleSelectTask]);
 
   const handleRenameDocument = useCallback((documentId: string) => {
     onWorkspaceChange((current) => switchActiveDocument(current, documentId, Date.now()));
@@ -796,6 +807,7 @@ export function EditorPage({
         markdownTarget={markdownTarget}
         onOpenInvites={onOpenInvites}
         onAiTaskCommitted={onAiTaskCommitted}
+        onOpenAiWorkspaceQaSource={workspaceQaEnabled ? handleOpenWorkspaceQaSource : undefined}
         onPrepareAiGeneration={onPrepareAiGeneration}
         onSignOut={onSignOut}
         onAddAfter={handleAddAfter}

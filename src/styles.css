@@ -1001,12 +1001,20 @@ textarea:focus-visible {
 
 .ai-workbench-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: #ffffff;
+}
+
+.ai-workbench-tabs:has(button:nth-child(2)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ai-workbench-tabs:has(button:nth-child(3)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .ai-workbench-tabs button {
@@ -1195,6 +1203,97 @@ textarea:focus-visible {
 
 .ai-task-empty {
   color: var(--muted);
+}
+
+.ai-workspace-qa {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+
+.ai-workspace-qa-form {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.ai-workspace-qa-form textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 76px;
+  padding: 8px 10px;
+  overflow-x: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  resize: vertical;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-workspace-qa-form textarea:focus {
+  outline: 2px solid color-mix(in srgb, var(--green) 38%, transparent);
+  outline-offset: 1px;
+}
+
+.ai-workspace-qa-status,
+.ai-workspace-qa-answer,
+.ai-workspace-qa-source p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-workspace-qa-status {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.ai-workspace-qa-answer {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--ink);
+  line-height: 1.6;
+}
+
+.ai-workspace-qa-sources {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.ai-workspace-qa-source {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.ai-workspace-qa-source button {
+  justify-content: flex-start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ai-workspace-qa-source p {
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
 }
 
 .mobile-context-header {
