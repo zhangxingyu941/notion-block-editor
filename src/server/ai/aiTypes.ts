@@ -1,4 +1,4 @@
-export const AI_OPERATIONS = [
+export const AI_USER_OPERATIONS = [
   "rewrite",
   "shorten",
   "expand",
@@ -6,6 +6,11 @@ export const AI_OPERATIONS = [
   "translate",
   "extract_tasks",
   "ask",
+] as const;
+
+export const AI_OPERATIONS = [
+  ...AI_USER_OPERATIONS,
+  "index",
 ] as const;
 
 export type AiOperation = typeof AI_OPERATIONS[number];

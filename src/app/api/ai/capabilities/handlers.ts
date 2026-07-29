@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { AI_OPERATIONS } from "@/server/ai/aiTypes";
+import { AI_USER_OPERATIONS } from "@/server/ai/aiTypes";
 import type { AiConfig } from "@/server/ai/aiConfig";
 import type { PostgresAiQuotaStore } from "@/server/ai/postgresAiQuotaStore";
 import type { PostgresAuthStore } from "@/server/postgresAuthStore";
@@ -38,7 +38,7 @@ export function createAiCapabilitiesHandlers({
       return NextResponse.json({
         enabled: true,
         limits,
-        operations: AI_OPERATIONS,
+        operations: AI_USER_OPERATIONS,
         quota: {
           dailyTokens,
           remainingTokens: await quota.remainingUserTokens(user.id, dailyTokens),

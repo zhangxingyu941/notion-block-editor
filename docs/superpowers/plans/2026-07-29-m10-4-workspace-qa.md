@@ -51,9 +51,13 @@ export const AI_OPERATIONS = [
 ] as const;
 
 const AI_DOCUMENT_EMBEDDINGS_SCHEMA = [
+  "ALTER TABLE ai_generation_runs DROP CONSTRAINT ai_generation_runs_operation_check",
+  `ALTER TABLE ai_generation_runs ADD CONSTRAINT ai_generation_runs_operation_check
+   CHECK (operation IN ('rewrite', 'shorten', 'expand', 'summarize', 'translate',
+     'extract_tasks', 'ask', 'index'))`,
   `CREATE TABLE IF NOT EXISTS ai_document_embeddings (
      workspace_id TEXT NOT NULL REFERENCES editor_workspaces(id) ON DELETE CASCADE,
-     document_id TEXT NOT NULL REFERENCES editor_documents(id) ON DELETE CASCADE,
+     document_id TEXT NOT NULL,
      document_revision BIGINT NOT NULL,
      embedding_model TEXT NOT NULL,
      block_id TEXT NOT NULL,
@@ -63,7 +67,9 @@ const AI_DOCUMENT_EMBEDDINGS_SCHEMA = [
      chunk_order INTEGER NOT NULL,
      embedding DOUBLE PRECISION[] NOT NULL,
      created_at BIGINT NOT NULL,
-     PRIMARY KEY (document_id, document_revision, embedding_model, block_id, chunk_order)
+     PRIMARY KEY (workspace_id, document_id, document_revision, embedding_model, block_id, chunk_order),
+     FOREIGN KEY (workspace_id, document_id)
+       REFERENCES editor_documents(workspace_id, id) ON DELETE CASCADE
    )`,
   "CREATE INDEX IF NOT EXISTS ai_document_embeddings_current_idx ON ai_document_embeddings (workspace_id, embedding_model, document_id, document_revision)",
 ];

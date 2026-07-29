@@ -804,6 +804,35 @@ describe("AI infrastructure database migration", () => {
     );
     expect(Number(migration.rows[0].count)).toBe(1);
   });
+
+  it("adds document embedding rows and permits the index operation", async () => {
+    await migrateDatabase(pool);
+    await migrateDatabase(pool);
+
+    expect(await columnNames(pool, "ai_document_embeddings")).toEqual([
+      "workspace_id",
+      "document_id",
+      "document_revision",
+      "embedding_model",
+      "block_id",
+      "start_code_point",
+      "end_code_point",
+      "content_hash",
+      "chunk_order",
+      "embedding",
+      "created_at",
+    ]);
+    await expect(insertAiRun(pool, {
+      id: "index-run-1",
+      idempotencyKeyHash: "index-operation",
+      operation: "index",
+    })).resolves.toMatchObject({ rowCount: 1 });
+    const migration = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM schema_migrations WHERE id = $1",
+      ["2026-07-29-ai-document-embeddings"],
+    );
+    expect(Number(migration.rows[0].count)).toBe(1);
+  });
 });
 
 async function insertAiRun(

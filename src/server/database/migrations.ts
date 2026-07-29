@@ -120,6 +120,8 @@ const INCREMENTAL_DOCUMENT_SAVES_MIGRATION_ID =
 const DURABLE_BACKGROUND_JOBS_MIGRATION_ID =
   "2026-07-27-durable-background-jobs";
 const AI_INFRASTRUCTURE_MIGRATION_ID = "2026-07-29-ai-infrastructure";
+const AI_DOCUMENT_EMBEDDINGS_MIGRATION_ID =
+  "2026-07-29-ai-document-embeddings";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -527,6 +529,38 @@ const AI_INFRASTRUCTURE_SCHEMA = [
    ON ai_generation_runs(status, expires_at)`,
   `CREATE INDEX ai_generation_runs_user_idx
    ON ai_generation_runs(user_id, started_at DESC)`,
+];
+
+const AI_DOCUMENT_EMBEDDINGS_SCHEMA = [
+  `ALTER TABLE ai_generation_runs
+   DROP CONSTRAINT IF EXISTS ai_generation_runs_operation_check`,
+  `ALTER TABLE ai_generation_runs
+   ADD CONSTRAINT ai_generation_runs_operation_check
+   CHECK (operation IN (
+     'rewrite', 'shorten', 'expand', 'summarize', 'translate',
+     'extract_tasks', 'ask', 'index'
+   ))`,
+  `CREATE TABLE ai_document_embeddings (
+    workspace_id TEXT NOT NULL REFERENCES editor_workspaces(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL,
+    document_revision BIGINT NOT NULL CHECK (document_revision >= 0),
+    embedding_model TEXT NOT NULL,
+    block_id TEXT NOT NULL,
+    start_code_point INTEGER NOT NULL CHECK (start_code_point >= 0),
+    end_code_point INTEGER NOT NULL CHECK (end_code_point > start_code_point),
+    content_hash TEXT NOT NULL,
+    chunk_order INTEGER NOT NULL CHECK (chunk_order >= 0),
+    embedding DOUBLE PRECISION[] NOT NULL CHECK (cardinality(embedding) > 0),
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (
+      workspace_id, document_id, document_revision, embedding_model, block_id, chunk_order
+    ),
+    FOREIGN KEY (workspace_id, document_id)
+      REFERENCES editor_documents(workspace_id, id)
+      ON DELETE CASCADE
+  )`,
+  `CREATE INDEX ai_document_embeddings_current_idx
+   ON ai_document_embeddings(workspace_id, embedding_model, document_id, document_revision)`,
 ];
 
 async function migrateDocumentPermissions(client: PoolClient) {
@@ -962,6 +996,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [AI_INFRASTRUCTURE_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const aiDocumentEmbeddingsResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [AI_DOCUMENT_EMBEDDINGS_MIGRATION_ID],
+    );
+
+    if (aiDocumentEmbeddingsResult.rows.length === 0) {
+      for (const statement of AI_DOCUMENT_EMBEDDINGS_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [AI_DOCUMENT_EMBEDDINGS_MIGRATION_ID, Date.now()],
       );
     }
 
