@@ -1,13 +1,14 @@
-import type { AiStreamEvent } from "./aiOrchestrator";
-
 const encoder = new TextEncoder();
 
-export function encodeAiSse(event: AiStreamEvent) {
+export function encodeAiSse(event: { type: string }) {
+  if (!/^[a-z_]+$/.test(event.type)) {
+    throw new TypeError("AI SSE event type is invalid");
+  }
   const { type, ...data } = event;
   return `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-export function aiSseResponse(events: AsyncIterable<AiStreamEvent>) {
+export function aiSseResponse(events: AsyncIterable<{ type: string }>) {
   const body = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {

@@ -12,13 +12,25 @@ import type { AiRun, AiRunStore } from "./postgresAiRunStore";
 import type { AiOperation, AiProvider, AiUsage } from "./aiTypes";
 import type { AiMetrics, AiRequestOutcome } from "./aiMetrics";
 
+type AiRunEvent = { operation: AiOperation; runId: string; type: "run" };
+type AiUsageEvent = { type: "usage"; usage: AiUsage };
+type AiDoneEvent = { type: "done" };
+type AiErrorEvent = { code: AiErrorCode; retryable: boolean; type: "error" };
+
 export type AiStreamEvent =
-  | { operation: AiOperation; runId: string; type: "run" }
+  | AiRunEvent
   | { text: string; type: "delta" }
   | { text: string; type: "result" }
-  | { type: "usage"; usage: AiUsage }
-  | { type: "done" }
-  | { code: AiErrorCode; retryable: boolean; type: "error" };
+  | AiUsageEvent
+  | AiDoneEvent
+  | AiErrorEvent;
+
+export type AiObjectStreamEvent<T> =
+  | AiRunEvent
+  | { type: "object"; value: T }
+  | AiUsageEvent
+  | AiDoneEvent
+  | AiErrorEvent;
 
 export interface AiStreamRequest {
   idempotencyKey: string;
@@ -31,6 +43,12 @@ export interface AiStreamRequest {
   user: string;
   userId: string;
   workspaceId: string;
+}
+
+export interface AiObjectStreamRequest<T> extends AiStreamRequest {
+  schema: Record<string, unknown>;
+  schemaName: string;
+  validate(value: unknown): T;
 }
 
 interface AiOrchestratorDependencies {
@@ -247,6 +265,172 @@ export class AiOrchestrator {
       }
     }
   }
+
+  async *streamObject<T>(
+    request: AiObjectStreamRequest<T>,
+    externalSignal: AbortSignal,
+  ): AsyncIterable<AiObjectStreamEvent<T>> {
+    validateRequest(request, this.config);
+    const now = this.now();
+    let run: AiRun | null = null;
+    let ownsRunLifecycle = false;
+    let lease: AiAdmissionLease | null = null;
+    let registration: AiRunCancellationRegistration | null = null;
+    let streamStarted = false;
+    let latestUsage: AiUsage | undefined;
+    let activeStreamRecorded = false;
+    let providerStarted = false;
+    let requestRecorded = false;
+
+    try {
+      const created = await this.runStore.createRun({
+        expiresAt: now + this.config.requestTimeoutMs + 60_000,
+        idempotencyKey: request.idempotencyKey,
+        modelId: this.config.chatModel,
+        operation: request.operation,
+        requestHash: request.requestHash,
+        runId: this.createRunId(),
+        sourceBlockId: request.sourceBlockId,
+        sourceDocumentId: request.sourceDocumentId,
+        startedAt: now,
+        userId: request.userId,
+        workspaceId: request.workspaceId,
+      });
+      run = created.run;
+      ownsRunLifecycle = created.created;
+      if (!created.created) {
+        if (isTerminal(run.status)) {
+          yield runEvent(run);
+          yield terminalEvent(run);
+          this.metrics.request(
+            request.operation,
+            terminalMetricOutcome(run.status),
+            elapsedSeconds(this.now(), now),
+          );
+          requestRecorded = true;
+          return;
+        }
+        throw new AiDomainError("source_changed");
+      }
+
+      lease = await this.admission.acquire({
+        maxConcurrentStreams: this.config.limits.maxConcurrentStreamsPerUser,
+        requestsPerMinute: this.config.limits.requestsPerMinutePerUser,
+        runId: run.id,
+        userId: request.userId,
+      });
+      await this.quota.reserve({
+        now,
+        runId: run.id,
+        tokens: estimateTokens(request.system + request.user)
+          + request.maxOutputTokens,
+        userLimit: this.config.limits.dailyTokensPerUser,
+        workspaceLimit: this.config.limits.dailyTokensPerWorkspace,
+      });
+      run = await this.runStore.markRunning(
+        run.id,
+        this.now() + this.config.requestTimeoutMs + 60_000,
+      );
+      if (isTerminal(run.status)) {
+        yield runEvent(run);
+        yield terminalEvent(run);
+        this.metrics.request(
+          request.operation,
+          terminalMetricOutcome(run.status),
+          elapsedSeconds(this.now(), now),
+        );
+        requestRecorded = true;
+        return;
+      }
+      await lease.refresh();
+      registration = this.cancellationRegistry.register(run.id, externalSignal);
+      this.metrics.activeStreams.inc();
+      activeStreamRecorded = true;
+
+      yield runEvent(run);
+      streamStarted = true;
+      if (registration.signal.aborted) {
+        throw registration.signal.reason ?? new AiRunCancelledError();
+      }
+      providerStarted = true;
+      const result = await this.provider.generateObject({
+        maxOutputTokens: request.maxOutputTokens,
+        operation: request.operation,
+        schema: request.schema,
+        schemaName: request.schemaName,
+        system: request.system,
+        user: request.user,
+        validate: request.validate,
+      }, registration.signal);
+      latestUsage = result.usage;
+      const settled = await this.quota.settle({
+        finishedAt: this.now(),
+        inputTokens: result.usage.inputTokens,
+        outputTokens: result.usage.outputTokens,
+        runId: run.id,
+        status: "succeeded",
+      });
+      if (settled.status === "cancelled") throw new AiRunCancelledError();
+      if (settled.status !== "succeeded") {
+        throw new AiDomainError(settled.errorCode ?? "provider_unavailable");
+      }
+      this.metrics.tokens(request.operation, "input", result.usage.inputTokens);
+      this.metrics.tokens(request.operation, "output", result.usage.outputTokens);
+      this.metrics.request(request.operation, "success", elapsedSeconds(this.now(), now));
+      requestRecorded = true;
+      yield { type: "object", value: result.value };
+      yield { type: "usage", usage: result.usage };
+      yield { type: "done" };
+    } catch (error) {
+      const cancelled = externalSignal.aborted
+        || registration?.signal.aborted
+        || error instanceof AiRunCancelledError;
+      const stableError = cancelled
+        ? new AiDomainError("provider_unavailable")
+        : normalizeError(error);
+      if (run && ownsRunLifecycle) {
+        const usage = latestUsage ?? {
+          inputTokens: estimateTokens(request.system + request.user),
+          outputTokens: 0,
+        };
+        try {
+          await this.quota.settle({
+            ...(cancelled ? {} : { errorCode: stableError.code }),
+            finishedAt: this.now(),
+            inputTokens: usage.inputTokens,
+            outputTokens: usage.outputTokens,
+            runId: run.id,
+            status: cancelled ? "cancelled" : "failed",
+          });
+        } catch {
+          // Expired reservation cleanup provides the final recovery path.
+        }
+        if (providerStarted) {
+          this.metrics.tokens(request.operation, "input", usage.inputTokens);
+          this.metrics.tokens(request.operation, "output", usage.outputTokens);
+        }
+      }
+      this.metrics.request(
+        request.operation,
+        metricOutcome(cancelled, stableError.code),
+        elapsedSeconds(this.now(), now),
+      );
+      requestRecorded = true;
+      if (!streamStarted) throw stableError;
+      yield {
+        code: stableError.code,
+        retryable: stableError.retryable,
+        type: "error",
+      };
+    } finally {
+      registration?.unregister();
+      await lease?.release();
+      if (activeStreamRecorded) this.metrics.activeStreams.dec();
+      if (!requestRecorded && run && ownsRunLifecycle) {
+        this.metrics.request(request.operation, "failed", elapsedSeconds(this.now(), now));
+      }
+    }
+  }
 }
 
 function validateRequest(request: AiStreamRequest, config: EnabledAiConfig) {
@@ -281,7 +465,7 @@ function isTerminal(status: AiRun["status"]) {
   return status === "succeeded" || status === "cancelled" || status === "failed";
 }
 
-function runEvent(run: AiRun): AiStreamEvent {
+function runEvent(run: AiRun): AiRunEvent {
   return { operation: run.operation, runId: run.id, type: "run" };
 }
 
@@ -301,7 +485,7 @@ function terminalMetricOutcome(status: AiRun["status"]): AiRequestOutcome {
   return "failed";
 }
 
-function terminalEvent(run: AiRun): AiStreamEvent {
+function terminalEvent(run: AiRun): AiDoneEvent | AiErrorEvent {
   if (run.status === "succeeded") return { type: "done" };
   const error = new AiDomainError(
     run.status === "failed" && run.errorCode
