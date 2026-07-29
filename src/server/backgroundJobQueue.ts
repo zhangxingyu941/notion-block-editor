@@ -138,7 +138,41 @@ export class PostgresBackgroundJobQueue {
          available_at, created_at, updated_at
        ) VALUES ($1, $2, $3, $4, 'pending', 0, $5, $6, $7, $7)
        ON CONFLICT (dedupe_key) DO UPDATE
-       SET dedupe_key = EXCLUDED.dedupe_key
+       SET payload = EXCLUDED.payload,
+           max_attempts = EXCLUDED.max_attempts,
+           available_at = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.available_at
+             ELSE EXCLUDED.available_at
+           END,
+           status = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.status
+             ELSE 'pending'
+           END,
+           attempts = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.attempts
+             ELSE 0
+           END,
+           locked_by = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.locked_by
+             ELSE NULL
+           END,
+           lease_expires_at = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.lease_expires_at
+             ELSE NULL
+           END,
+           last_error_code = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.last_error_code
+             ELSE NULL
+           END,
+           last_error_summary = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.last_error_summary
+             ELSE NULL
+           END,
+           completed_at = CASE
+             WHEN background_jobs.status = 'running' THEN background_jobs.completed_at
+             ELSE NULL
+           END,
+           updated_at = EXCLUDED.updated_at
        RETURNING *`,
       [
         input.id,

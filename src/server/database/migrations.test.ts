@@ -822,6 +822,13 @@ describe("AI infrastructure database migration", () => {
       "embedding",
       "created_at",
     ]);
+    expect(await columnNames(pool, "ai_document_index_states")).toEqual([
+      "workspace_id",
+      "document_id",
+      "document_revision",
+      "embedding_model",
+      "indexed_at",
+    ]);
     await expect(insertAiRun(pool, {
       id: "index-run-1",
       idempotencyKeyHash: "index-operation",
@@ -832,6 +839,11 @@ describe("AI infrastructure database migration", () => {
       ["2026-07-29-ai-document-embeddings"],
     );
     expect(Number(migration.rows[0].count)).toBe(1);
+    const stateMigration = await pool.query(
+      "SELECT COUNT(*)::int AS count FROM schema_migrations WHERE id = $1",
+      ["2026-07-29-ai-document-index-states"],
+    );
+    expect(Number(stateMigration.rows[0].count)).toBe(1);
   });
 });
 

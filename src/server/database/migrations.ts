@@ -122,6 +122,8 @@ const DURABLE_BACKGROUND_JOBS_MIGRATION_ID =
 const AI_INFRASTRUCTURE_MIGRATION_ID = "2026-07-29-ai-infrastructure";
 const AI_DOCUMENT_EMBEDDINGS_MIGRATION_ID =
   "2026-07-29-ai-document-embeddings";
+const AI_DOCUMENT_INDEX_STATES_MIGRATION_ID =
+  "2026-07-29-ai-document-index-states";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -561,6 +563,22 @@ const AI_DOCUMENT_EMBEDDINGS_SCHEMA = [
   )`,
   `CREATE INDEX ai_document_embeddings_current_idx
    ON ai_document_embeddings(workspace_id, embedding_model, document_id, document_revision)`,
+];
+
+const AI_DOCUMENT_INDEX_STATES_SCHEMA = [
+  `CREATE TABLE ai_document_index_states (
+    workspace_id TEXT NOT NULL REFERENCES editor_workspaces(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL,
+    document_revision BIGINT NOT NULL CHECK (document_revision >= 0),
+    embedding_model TEXT NOT NULL,
+    indexed_at BIGINT NOT NULL,
+    PRIMARY KEY (workspace_id, document_id, embedding_model),
+    FOREIGN KEY (workspace_id, document_id)
+      REFERENCES editor_documents(workspace_id, id)
+      ON DELETE CASCADE
+  )`,
+  `CREATE INDEX ai_document_index_states_current_idx
+   ON ai_document_index_states(workspace_id, embedding_model, document_revision)`,
 ];
 
 async function migrateDocumentPermissions(client: PoolClient) {
@@ -1012,6 +1030,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [AI_DOCUMENT_EMBEDDINGS_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const aiDocumentIndexStatesResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [AI_DOCUMENT_INDEX_STATES_MIGRATION_ID],
+    );
+
+    if (aiDocumentIndexStatesResult.rows.length === 0) {
+      for (const statement of AI_DOCUMENT_INDEX_STATES_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [AI_DOCUMENT_INDEX_STATES_MIGRATION_ID, Date.now()],
       );
     }
 

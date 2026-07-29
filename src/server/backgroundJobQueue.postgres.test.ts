@@ -50,6 +50,9 @@ describeWithPostgres("PostgresBackgroundJobQueue", () => {
     await expect(pool.query(
       "SELECT COUNT(*)::int AS count FROM background_jobs",
     )).resolves.toMatchObject({ rows: [{ count: 1 }] });
+    await expect(pool.query(
+      "SELECT payload FROM background_jobs",
+    )).resolves.toMatchObject({ rows: [{ payload: { value: "job-2" } }] });
   });
 
   it("reclaims an expired lease and finalizes the fifth expired attempt", async () => {

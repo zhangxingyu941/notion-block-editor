@@ -25,6 +25,8 @@ import { BlockClipboardPasteService } from "./blockClipboardPasteService";
 import { BackgroundJobPayloadCipher } from "./backgroundJobPayloadCipher";
 import { PostgresBackgroundJobQueue } from "./backgroundJobQueue";
 import { WorkspaceInviteDeliveryJobProducer } from "./workspaceInviteDeliveryJobs";
+import { AiDocumentIndexJobProducer } from "./ai/aiDocumentIndexJobs";
+import { PostgresAiDocumentIndexStore } from "./ai/postgresAiDocumentIndexStore";
 import { readAiConfig } from "./ai/aiConfig";
 import { AiOrchestrator } from "./ai/aiOrchestrator";
 import { AiRunCancellationRegistry } from "./ai/aiRunCancellationRegistry";
@@ -56,7 +58,6 @@ export function createPostgresServices(
   const documentAuthorization = new DocumentAuthorizationService(
     new PostgresDocumentAuthorizationRecords(pool),
   );
-  const documentStore = new PostgresDocumentStore(pool, documentAuthorization);
   const attachmentStore = new PostgresAttachmentStore(pool);
   const objectStorage = createObjectStorage();
   const blockClipboardPasteService = new BlockClipboardPasteService(pool, {
@@ -105,6 +106,13 @@ export function createPostgresServices(
   const workspaceInviteMailer = createWorkspaceInviteMailerFromEnvironment();
   const aiEnvironment = options.aiEnvironment ?? process.env;
   const aiConfig = readAiConfig(aiEnvironment);
+  const aiDocumentIndexStore = new PostgresAiDocumentIndexStore(pool);
+  const aiDocumentIndexJobs = aiConfig.enabled
+    ? new AiDocumentIndexJobProducer({ queue: backgroundJobQueue })
+    : null;
+  const documentStore = new PostgresDocumentStore(pool, documentAuthorization, {
+    ...(aiDocumentIndexJobs ? { indexJobs: aiDocumentIndexJobs } : {}),
+  });
   const aiRunStore = new PostgresAiRunStore(pool);
   const aiQuotaStore = new PostgresAiQuotaStore(pool);
   const aiProvider = aiConfig.enabled
@@ -134,6 +142,8 @@ export function createPostgresServices(
     aiAdmissionLimiter,
     aiCancellationRegistry,
     aiConfig,
+    aiDocumentIndexJobs,
+    aiDocumentIndexStore,
     aiOrchestrator,
     aiProvider,
     aiQuotaStore,

@@ -21,6 +21,7 @@ import {
 } from "./richTextBlockStorage";
 import { projectRichTextContent } from "../shared/richText";
 import { syncDocumentContents } from "./documentIncrementalSync";
+import type { AiDocumentIndexJobProducer } from "./ai/aiDocumentIndexJobs";
 
 export interface DocumentSnapshot {
   access: DocumentAccess;
@@ -41,6 +42,10 @@ export interface DocumentVersionSummary {
   title: string;
 }
 
+interface PostgresDocumentStoreOptions {
+  indexJobs?: Pick<AiDocumentIndexJobProducer, "enqueue">;
+}
+
 export class DocumentPolicyMemberError extends Error {
   constructor() {
     super("授权用户不是当前工作区成员");
@@ -59,11 +64,15 @@ export class PostgresDocumentStore {
   private readonly auditStore = new WorkspaceAuditStore(
     () => `workspace-audit-${randomUUID()}`,
   );
+  private readonly indexJobs?: Pick<AiDocumentIndexJobProducer, "enqueue">;
 
   constructor(
     private readonly pool: Pool,
     private readonly authorization: DocumentAuthorizationService,
-  ) {}
+    options: PostgresDocumentStoreOptions = {},
+  ) {
+    this.indexJobs = options.indexJobs;
+  }
 
   async createDocument(
     userId: string,
@@ -104,10 +113,11 @@ export class PostgresDocumentStore {
          WHERE workspace_id = $1 AND position >= $2`,
         [workspaceId, position],
       );
-      await client.query(
+      const createdDocument = await client.query<{ revision: number | string }>(
         `INSERT INTO editor_documents
            (id, workspace_id, public_id, created_by, access_mode, title, template_id, pinned, position, updated_at)
-         VALUES ($1, $2, $3, $4, 'workspace', $5, $6, $7, $8, $9)`,
+         VALUES ($1, $2, $3, $4, 'workspace', $5, $6, $7, $8, $9)
+         RETURNING revision`,
         [
           document.id,
           workspaceId,
@@ -135,6 +145,12 @@ export class PostgresDocumentStore {
         "UPDATE editor_workspaces SET updated_at = $1 WHERE id = $2",
         [document.updatedAt, workspaceId],
       );
+      await this.indexJobs?.enqueue(client, {
+        documentId: document.id,
+        revision: Number(createdDocument.rows[0]?.revision ?? 1),
+        userId,
+        workspaceId,
+      });
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -470,6 +486,12 @@ export class PostgresDocumentStore {
           updatedAt,
         ],
       );
+      await this.indexJobs?.enqueue(client, {
+        documentId: access.documentId,
+        revision: nextRevision,
+        userId,
+        workspaceId: access.workspaceId,
+      });
       await client.query("COMMIT");
       transactionFinished = true;
       return snapshot;
