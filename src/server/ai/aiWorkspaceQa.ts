@@ -55,7 +55,8 @@ interface AiWorkspaceQaDependencies {
   >;
   maxOutputTokens: number;
   members: Pick<PostgresWorkspaceMemberStore, "listMembers">;
-  orchestrator: Pick<AiOrchestrator, "embed" | "streamText">;
+  chatOrchestrator: Pick<AiOrchestrator, "streamText">;
+  embeddingOrchestrator: Pick<AiOrchestrator, "embed">;
 }
 
 export function parseAiWorkspaceQaRequest(payload: unknown, idempotencyKey: string): AiWorkspaceQaRequest {
@@ -80,7 +81,7 @@ export class AiWorkspaceQaService {
   ): Promise<PreparedAiWorkspaceQa> {
     await this.dependencies.members.listMembers(actor.id, workspaceId);
     const questionHash = hash(request.question);
-    const embedding = await this.dependencies.orchestrator.embed({
+    const embedding = await this.dependencies.embeddingOrchestrator.embed({
       idempotencyKey: `${request.idempotencyKey}:embedding`,
       operation: "ask",
       requestHash: questionHash,
@@ -171,7 +172,7 @@ export class AiWorkspaceQaService {
     }));
     try {
       let emittedSources = false;
-      for await (const event of this.dependencies.orchestrator.streamText({
+      for await (const event of this.dependencies.chatOrchestrator.streamText({
         idempotencyKey: prepared.request.idempotencyKey,
         maxOutputTokens: this.dependencies.maxOutputTokens,
         operation: "ask",

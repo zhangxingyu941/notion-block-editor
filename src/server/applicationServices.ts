@@ -27,7 +27,11 @@ import { PostgresBackgroundJobQueue } from "./backgroundJobQueue";
 import { WorkspaceInviteDeliveryJobProducer } from "./workspaceInviteDeliveryJobs";
 import { AiDocumentIndexJobProducer } from "./ai/aiDocumentIndexJobs";
 import { PostgresAiDocumentIndexStore } from "./ai/postgresAiDocumentIndexStore";
-import { readAiConfig } from "./ai/aiConfig";
+import {
+  readAiRuntimeConfig,
+  readEmbeddingConfig,
+  toAiOrchestratorConfig,
+} from "./ai/aiConfig";
 import { AiOrchestrator } from "./ai/aiOrchestrator";
 import { AiRunCancellationRegistry } from "./ai/aiRunCancellationRegistry";
 import { OpenAiCompatibleProvider } from "./ai/openAiCompatibleProvider";
@@ -35,6 +39,7 @@ import { PostgresAiQuotaStore } from "./ai/postgresAiQuotaStore";
 import { PostgresAiRunStore } from "./ai/postgresAiRunStore";
 import { PostgresUserAiSettingsStore } from "./ai/postgresUserAiSettingsStore";
 import { UserAiSettingsCipher } from "./ai/userAiSettingsCipher";
+import { createUserChatServices } from "./ai/userChatServices";
 import {
   createRedisAiAdmissionLimiter,
   type AiAdmissionLimiter,
@@ -112,9 +117,10 @@ export function createPostgresServices(
   });
   const workspaceInviteMailer = createWorkspaceInviteMailerFromEnvironment();
   const aiEnvironment = options.aiEnvironment ?? process.env;
-  const aiConfig = readAiConfig(aiEnvironment);
+  const aiRuntimeConfig = readAiRuntimeConfig(aiEnvironment);
+  const embeddingConfig = readEmbeddingConfig(aiEnvironment);
   const aiDocumentIndexStore = new PostgresAiDocumentIndexStore(pool);
-  const aiDocumentIndexJobs = aiConfig.enabled
+  const aiDocumentIndexJobs = embeddingConfig.enabled
     ? new AiDocumentIndexJobProducer({ queue: backgroundJobQueue })
     : null;
   const documentStore = new PostgresDocumentStore(pool, documentAuthorization, {
@@ -122,24 +128,31 @@ export function createPostgresServices(
   });
   const aiRunStore = new PostgresAiRunStore(pool);
   const aiQuotaStore = new PostgresAiQuotaStore(pool);
-  const aiProvider = aiConfig.enabled
-    ? new OpenAiCompatibleProvider(aiConfig)
-    : null;
-  const aiAdmissionLimiter = aiConfig.enabled
-    ? getAiAdmissionLimiter({
-      hashSecret: aiEnvironment.AUTH_HASH_SECRET?.trim()
-        || aiConfig.apiKey,
-      leaseTtlMs: aiConfig.requestTimeoutMs + 60_000,
-      redisUrl: aiConfig.redisUrl,
+  const embeddingAiProvider = embeddingConfig.enabled
+    ? new OpenAiCompatibleProvider({
+      apiKey: embeddingConfig.apiKey,
+      baseUrl: embeddingConfig.baseUrl,
+      embeddingModel: embeddingConfig.embeddingModel,
+      requestTimeoutMs: embeddingConfig.requestTimeoutMs,
     })
     : null;
-  const aiOrchestrator = aiConfig.enabled && aiProvider && aiAdmissionLimiter
+  const aiAdmissionLimiter = aiRuntimeConfig.enabled
+    ? getAiAdmissionLimiter({
+      hashSecret: aiEnvironment.AUTH_HASH_SECRET?.trim()
+        || workspaceInviteSecret,
+      leaseTtlMs: aiRuntimeConfig.requestTimeoutMs + 60_000,
+      redisUrl: aiRuntimeConfig.redisUrl,
+    })
+    : null;
+  const embeddingAiOrchestrator = embeddingConfig.enabled
+    && embeddingAiProvider
+    && aiAdmissionLimiter
     ? new AiOrchestrator({
       admission: aiAdmissionLimiter,
       cancellationRegistry: aiCancellationRegistry,
-      config: aiConfig,
+      config: toAiOrchestratorConfig(embeddingConfig),
       metrics: getHttpMetrics().ai,
-      provider: aiProvider,
+      provider: embeddingAiProvider,
       quota: aiQuotaStore,
       runStore: aiRunStore,
     })
@@ -148,11 +161,22 @@ export function createPostgresServices(
   return {
     aiAdmissionLimiter,
     aiCancellationRegistry,
-    aiConfig,
+    aiRuntimeConfig,
     aiDocumentIndexJobs,
     aiDocumentIndexStore,
-    aiOrchestrator,
-    aiProvider,
+    createUserChatServices: (userId: string) => createUserChatServices({
+      admissionLimiter: aiAdmissionLimiter,
+      cancellationRegistry: aiCancellationRegistry,
+      metrics: getHttpMetrics().ai,
+      production,
+      quotaStore: aiQuotaStore,
+      runStore: aiRunStore,
+      runtimeConfig: aiRuntimeConfig,
+      settingsStore: userAiSettingsStore,
+    }, userId),
+    embeddingAiOrchestrator,
+    embeddingAiProvider,
+    embeddingConfig,
     aiQuotaStore,
     aiRunStore,
     authStore,

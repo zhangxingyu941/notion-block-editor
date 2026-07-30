@@ -1,4 +1,3 @@
-import type { EnabledAiConfig } from "./aiConfig";
 import { AiDomainError } from "./aiErrors";
 import type {
   AiEmbeddingInput,
@@ -12,6 +11,16 @@ import type {
 } from "./aiTypes";
 
 type Fetcher = typeof fetch;
+const MAX_MODEL_DISCOVERY_BYTES = 1_000_000;
+const MAX_DISCOVERED_MODELS = 500;
+
+export interface OpenAiCompatibleProviderConfig {
+  apiKey: string;
+  baseUrl: string;
+  chatModel?: string;
+  embeddingModel?: string;
+  requestTimeoutMs: number;
+}
 
 interface OpenAiUsage {
   completion_tokens?: unknown;
@@ -32,7 +41,7 @@ interface RequestScope {
 
 export class OpenAiCompatibleProvider implements AiProvider {
   constructor(
-    private readonly config: EnabledAiConfig,
+    private readonly config: OpenAiCompatibleProviderConfig,
     private readonly fetcher: Fetcher = fetch,
   ) {}
 
@@ -48,7 +57,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           { content: input.system, role: "system" },
           { content: input.user, role: "user" },
         ],
-        model: this.config.chatModel,
+        model: this.requireChatModel(),
         stream: true,
         stream_options: { include_usage: true },
       }, scope.signal);
@@ -91,7 +100,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
           { content: input.system, role: "system" },
           { content: input.user, role: "user" },
         ],
-        model: this.config.chatModel,
+        model: this.requireChatModel(),
         response_format: {
           json_schema: {
             name: input.schemaName,
@@ -129,7 +138,7 @@ export class OpenAiCompatibleProvider implements AiProvider {
     try {
       const response = await this.request("embeddings", {
         input: input.texts,
-        model: this.config.embeddingModel,
+        model: this.requireEmbeddingModel(),
       }, scope.signal);
       const payload = await readJsonResponse(response);
       const vectors = normalizeEmbeddings(payload.data, input.texts.length);
@@ -137,6 +146,31 @@ export class OpenAiCompatibleProvider implements AiProvider {
         usage: normalizeUsage(payload.usage) ?? zeroUsage(),
         vectors,
       };
+    } catch (error) {
+      throw mapProviderError(error, scope);
+    } finally {
+      scope.cleanup();
+    }
+  }
+
+  async listModels(externalSignal: AbortSignal): Promise<string[]> {
+    const scope = createRequestScope(externalSignal, this.config.requestTimeoutMs);
+    try {
+      const response = await this.fetcher(`${this.config.baseUrl}/models`, {
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${this.config.apiKey}`,
+        },
+        method: "GET",
+        redirect: "error",
+        signal: scope.signal,
+      });
+      if (response.status === 401 || response.status === 403) {
+        throw new AiDomainError("provider_authentication_failed");
+      }
+      if (!response.ok) throw new AiDomainError("provider_unavailable");
+      const payload = await readJsonResponse(response, MAX_MODEL_DISCOVERY_BYTES);
+      return normalizeModelIds(payload.data, MAX_DISCOVERED_MODELS);
     } catch (error) {
       throw mapProviderError(error, scope);
     } finally {
@@ -161,6 +195,16 @@ export class OpenAiCompatibleProvider implements AiProvider {
     });
     if (!response.ok) throw new AiDomainError("provider_unavailable");
     return response;
+  }
+
+  private requireChatModel() {
+    if (!this.config.chatModel) throw new AiDomainError("provider_unavailable");
+    return this.config.chatModel;
+  }
+
+  private requireEmbeddingModel() {
+    if (!this.config.embeddingModel) throw new AiDomainError("provider_unavailable");
+    return this.config.embeddingModel;
   }
 }
 
@@ -200,11 +244,24 @@ function readSseData(frame: string) {
   return lines.length === 0 ? null : lines.join("\n");
 }
 
-async function readJsonResponse(response: Response) {
+async function readJsonResponse(response: Response, maxBytes?: number) {
+  const contentLength = response.headers.get("content-length");
+  if (maxBytes !== undefined && contentLength !== null) {
+    const length = Number(contentLength);
+    if (!Number.isSafeInteger(length) || length < 0 || length > maxBytes) {
+      throw new AiDomainError("provider_protocol_error");
+    }
+  }
+
   let value: unknown;
   try {
-    value = await response.json();
+    const text = await response.text();
+    if (maxBytes !== undefined && Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new AiDomainError("provider_protocol_error");
+    }
+    value = JSON.parse(text) as unknown;
   } catch (error) {
+    if (error instanceof AiDomainError) throw error;
     throw new AiDomainError("provider_unavailable", { cause: error });
   }
   if (!value || typeof value !== "object") {
@@ -288,6 +345,21 @@ function normalizeEmbeddings(value: unknown, expectedCount: number) {
     throw new AiDomainError("provider_unavailable");
   }
   return rows.map((row) => row.embedding);
+}
+
+function normalizeModelIds(value: unknown, limit: number) {
+  if (!Array.isArray(value)) throw new AiDomainError("provider_unavailable");
+  const modelIds = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const id = (item as { id?: unknown }).id;
+    if (typeof id === "string" && id.trim()) {
+      modelIds.add(id.trim());
+      if (modelIds.size > limit) throw new AiDomainError("provider_protocol_error");
+    }
+  }
+  if (modelIds.size === 0) throw new AiDomainError("provider_protocol_error");
+  return [...modelIds].sort((left, right) => left.localeCompare(right));
 }
 
 function parseJson(value: string) {

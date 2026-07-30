@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { EnabledAiConfig } from "./aiConfig";
+import type { AiOrchestratorConfig } from "./aiConfig";
 import { AiDomainError, type AiErrorCode } from "./aiErrors";
 import {
   AiRunCancellationRegistry,
@@ -64,7 +64,7 @@ export interface AiEmbeddingRequest {
 interface AiOrchestratorDependencies {
   admission: AiAdmissionLimiter;
   cancellationRegistry: AiRunCancellationRegistry;
-  config: EnabledAiConfig;
+  config: AiOrchestratorConfig;
   createRunId?: () => string;
   metrics?: AiMetrics;
   now?: () => number;
@@ -76,7 +76,7 @@ interface AiOrchestratorDependencies {
 export class AiOrchestrator {
   private readonly admission: AiAdmissionLimiter;
   private readonly cancellationRegistry: AiRunCancellationRegistry;
-  private readonly config: EnabledAiConfig;
+  private readonly config: AiOrchestratorConfig;
   private readonly createRunId: () => string;
   private readonly metrics: AiMetrics;
   private readonly now: () => number;
@@ -118,7 +118,7 @@ export class AiOrchestrator {
       const created = await this.runStore.createRun({
         expiresAt: now + this.config.requestTimeoutMs + 60_000,
         idempotencyKey: request.idempotencyKey,
-        modelId: this.config.chatModel,
+        modelId: this.config.modelId,
         operation: request.operation,
         requestHash: request.requestHash,
         runId: this.createRunId(),
@@ -295,7 +295,7 @@ export class AiOrchestrator {
       const created = await this.runStore.createRun({
         expiresAt: now + this.config.requestTimeoutMs + 60_000,
         idempotencyKey: request.idempotencyKey,
-        modelId: this.config.embeddingModel,
+        modelId: this.config.modelId,
         operation: request.operation,
         requestHash: request.requestHash,
         runId: this.createRunId(),
@@ -421,7 +421,7 @@ export class AiOrchestrator {
       const created = await this.runStore.createRun({
         expiresAt: now + this.config.requestTimeoutMs + 60_000,
         idempotencyKey: request.idempotencyKey,
-        modelId: this.config.chatModel,
+        modelId: this.config.modelId,
         operation: request.operation,
         requestHash: request.requestHash,
         runId: this.createRunId(),
@@ -568,7 +568,7 @@ export class AiOrchestrator {
   }
 }
 
-function validateRequest(request: AiStreamRequest, config: EnabledAiConfig) {
+function validateRequest(request: AiStreamRequest, config: AiOrchestratorConfig) {
   const inputLength = codePointLength(request.system + request.user);
   if (inputLength > config.limits.maxInputChars) {
     throw new AiDomainError("input_too_large");
@@ -582,7 +582,7 @@ function validateRequest(request: AiStreamRequest, config: EnabledAiConfig) {
   }
 }
 
-function validateEmbeddingRequest(request: AiEmbeddingRequest, config: EnabledAiConfig) {
+function validateEmbeddingRequest(request: AiEmbeddingRequest, config: AiOrchestratorConfig) {
   const inputLength = codePointLength(request.texts.join("\n"));
   if (inputLength > config.limits.maxInputChars) {
     throw new AiDomainError("input_too_large");

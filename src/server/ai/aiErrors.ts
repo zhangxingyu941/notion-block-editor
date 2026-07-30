@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 
 export const AI_ERROR_CODES = [
   "ai_disabled",
+  "ai_personal_config_required",
+  "embedding_unavailable",
+  "invalid_provider_config",
+  "provider_authentication_failed",
+  "provider_protocol_error",
   "resource_not_found",
   "source_changed",
   "permission_changed",
@@ -22,6 +27,31 @@ interface AiErrorDefinition {
 }
 
 const DEFINITIONS: Record<AiErrorCode, AiErrorDefinition> = {
+  ai_personal_config_required: {
+    message: "Personal Chat configuration is required",
+    retryable: false,
+    status: 409,
+  },
+  embedding_unavailable: {
+    message: "Shared embedding service is unavailable",
+    retryable: true,
+    status: 503,
+  },
+  invalid_provider_config: {
+    message: "The Chat provider configuration is invalid",
+    retryable: false,
+    status: 400,
+  },
+  provider_authentication_failed: {
+    message: "The Chat provider rejected the configured API key",
+    retryable: false,
+    status: 401,
+  },
+  provider_protocol_error: {
+    message: "The Chat provider returned an incompatible response",
+    retryable: false,
+    status: 502,
+  },
   ai_disabled: { message: "AI 功能当前未启用", retryable: false, status: 503 },
   resource_not_found: { message: "资源不存在或无法访问", retryable: false, status: 404 },
   source_changed: { message: "来源内容已发生变化", retryable: false, status: 409 },

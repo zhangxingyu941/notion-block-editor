@@ -64,13 +64,15 @@ const invitationHandler = new WorkspaceInviteDeliveryJobHandler({
   pool,
   tokenService: new WorkspaceInviteTokenService(secret),
 });
-const documentIndexHandler = services.aiOrchestrator && services.aiDocumentIndexJobs
+const documentIndexHandler = services.embeddingConfig.enabled
+  && services.embeddingAiOrchestrator
+  && services.aiDocumentIndexJobs
   ? new AiDocumentIndexJobHandler({
     documents: services.documentStore,
-    embeddingModel: services.aiConfig.embeddingModel,
+    embeddingModel: services.embeddingConfig.embeddingModel,
     indexJobs: services.aiDocumentIndexJobs,
     indexStore: services.aiDocumentIndexStore,
-    orchestrator: services.aiOrchestrator,
+    orchestrator: services.embeddingAiOrchestrator,
     pool,
   })
   : null;
