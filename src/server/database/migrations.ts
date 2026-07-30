@@ -124,6 +124,7 @@ const AI_DOCUMENT_EMBEDDINGS_MIGRATION_ID =
   "2026-07-29-ai-document-embeddings";
 const AI_DOCUMENT_INDEX_STATES_MIGRATION_ID =
   "2026-07-29-ai-document-index-states";
+const USER_AI_SETTINGS_MIGRATION_ID = "2026-07-30-user-ai-settings";
 const MIGRATION_LOCK_ID = "__migration_lock__";
 
 const WORKSPACE_SCOPED_CONTENT_SCHEMA = [
@@ -579,6 +580,35 @@ const AI_DOCUMENT_INDEX_STATES_SCHEMA = [
   )`,
   `CREATE INDEX ai_document_index_states_current_idx
    ON ai_document_index_states(workspace_id, embedding_model, document_revision)`,
+];
+
+const USER_AI_SETTINGS_SCHEMA = [
+  `CREATE TABLE user_ai_settings (
+    user_id TEXT PRIMARY KEY REFERENCES app_users(id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    chat_base_url TEXT NOT NULL DEFAULT '',
+    chat_model TEXT NOT NULL DEFAULT '',
+    api_key_ciphertext TEXT,
+    api_key_iv TEXT,
+    api_key_tag TEXT,
+    encryption_version INTEGER,
+    api_key_last_four TEXT,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    CONSTRAINT user_ai_settings_credential_check CHECK (
+      (api_key_ciphertext IS NULL
+       AND api_key_iv IS NULL
+       AND api_key_tag IS NULL
+       AND encryption_version IS NULL
+       AND api_key_last_four IS NULL)
+      OR
+      (api_key_ciphertext IS NOT NULL
+       AND api_key_iv IS NOT NULL
+       AND api_key_tag IS NOT NULL
+       AND encryption_version = 1
+       AND api_key_last_four IS NOT NULL)
+    )
+  )`,
 ];
 
 async function migrateDocumentPermissions(client: PoolClient) {
@@ -1046,6 +1076,22 @@ export async function migrateDatabase(pool: Pool) {
       await client.query(
         "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
         [AI_DOCUMENT_INDEX_STATES_MIGRATION_ID, Date.now()],
+      );
+    }
+
+    const userAiSettingsResult = await client.query(
+      "SELECT id FROM schema_migrations WHERE id = $1",
+      [USER_AI_SETTINGS_MIGRATION_ID],
+    );
+
+    if (userAiSettingsResult.rows.length === 0) {
+      for (const statement of USER_AI_SETTINGS_SCHEMA) {
+        await client.query(statement);
+      }
+
+      await client.query(
+        "INSERT INTO schema_migrations (id, applied_at) VALUES ($1, $2)",
+        [USER_AI_SETTINGS_MIGRATION_ID, Date.now()],
       );
     }
 

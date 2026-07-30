@@ -33,6 +33,8 @@ import { AiRunCancellationRegistry } from "./ai/aiRunCancellationRegistry";
 import { OpenAiCompatibleProvider } from "./ai/openAiCompatibleProvider";
 import { PostgresAiQuotaStore } from "./ai/postgresAiQuotaStore";
 import { PostgresAiRunStore } from "./ai/postgresAiRunStore";
+import { PostgresUserAiSettingsStore } from "./ai/postgresUserAiSettingsStore";
+import { UserAiSettingsCipher } from "./ai/userAiSettingsCipher";
 import {
   createRedisAiAdmissionLimiter,
   type AiAdmissionLimiter,
@@ -71,6 +73,11 @@ export function createPostgresServices(
       ? ""
       : "development-only-workspace-invite-secret");
   const workspaceInviteTokenService = new WorkspaceInviteTokenService(workspaceInviteSecret);
+  const userAiSettingsCipher = new UserAiSettingsCipher(workspaceInviteSecret);
+  const userAiSettingsStore = new PostgresUserAiSettingsStore(
+    pool,
+    userAiSettingsCipher,
+  );
   const backgroundJobQueue = new PostgresBackgroundJobQueue(pool);
   const backgroundJobPayloadCipher = new BackgroundJobPayloadCipher(workspaceInviteSecret);
   const workspaceInviteDeliveryJobs = new WorkspaceInviteDeliveryJobProducer({
@@ -167,6 +174,8 @@ export function createPostgresServices(
     workspaceMemberStore,
     workspacePurgeService,
     workspaceStore,
+    userAiSettingsCipher,
+    userAiSettingsStore,
   };
 }
 
