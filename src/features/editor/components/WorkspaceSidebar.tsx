@@ -1,3 +1,4 @@
+import { Settings } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { EditorDocument } from "../model/block";
 import type { WorkspaceSummary } from "../../../shared/workspace";
@@ -11,6 +12,7 @@ import type {
 import { getSortedWorkspaceDocuments, groupWorkspaceTasksByDueDate } from "../model/workspaceOperations";
 import { BrandMark } from "@/components/BrandMark";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { ActivityDialog } from "./sidebar/ActivityDialog";
 import { DocumentTree } from "./sidebar/DocumentTree";
 import { QuickSearchDialog } from "./sidebar/QuickSearchDialog";
@@ -34,6 +36,7 @@ interface WorkspaceSidebarProps {
   onCompleteTask: (documentId: string, blockId: string) => void;
   onOpenUtilityDialog: () => void;
   onManageWorkspaces: () => void;
+  onOpenSettings?: () => void;
   onRenameDocument: (documentId: string) => void;
   onSelectDocument: (documentId: string) => void;
   onSelectTask: (documentId: string, blockId: string) => void;
@@ -54,6 +57,7 @@ export function WorkspaceSidebar({
   onCompleteTask,
   onOpenUtilityDialog,
   onManageWorkspaces,
+  onOpenSettings,
   onRenameDocument,
   onSelectDocument,
   onSelectTask,
@@ -208,6 +212,24 @@ export function WorkspaceSidebar({
       />
 
       <div className="mt-auto grid gap-1.5 border-t border-border/70 px-2 pt-3 text-xs leading-5 text-muted-foreground">
+        {onOpenSettings ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate text-xs font-medium text-foreground">工作区设置</span>
+            <Button
+              aria-label="打开设置"
+              onClick={() => {
+                onOpenUtilityDialog();
+                onOpenSettings();
+              }}
+              size="icon"
+              title="设置"
+              type="button"
+              variant="ghost"
+            >
+              <Settings aria-hidden="true" className="size-4" />
+            </Button>
+          </div>
+        ) : null}
         <span className="flex items-center gap-2 font-medium text-foreground">
           <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.12)]" />
           工作区已同步

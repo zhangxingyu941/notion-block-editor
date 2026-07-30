@@ -115,6 +115,7 @@ interface EditorPageProps {
   onDeleteDocument?: (documentId: string) => Promise<void> | void;
   onDuplicateDocument?: (documentId: string) => Promise<void> | void;
   onManageWorkspaces: () => void;
+  onOpenSettings?: () => void;
   onAiTaskCommitted?: (snapshot: DocumentSnapshot) => void;
   onMarkdownImported?: () => Promise<void> | void;
   onOpenInvites?: () => void;
@@ -140,6 +141,7 @@ export function EditorPage({
   onDeleteDocument,
   onDuplicateDocument,
   onManageWorkspaces,
+  onOpenSettings,
   onAiTaskCommitted,
   onMarkdownImported,
   onOpenInvites,
@@ -774,6 +776,10 @@ export function EditorPage({
           setIsSidebarOpen(false);
           onManageWorkspaces();
         }}
+        onOpenSettings={onOpenSettings ? () => {
+          setIsSidebarOpen(false);
+          onOpenSettings();
+        } : undefined}
         onSelectDocument={handleSelectDocument}
         onSelectTask={handleSelectTask}
         onToggleDocumentPinned={handleToggleDocumentPinned}

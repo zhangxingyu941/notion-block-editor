@@ -11,6 +11,7 @@ import type { EditorSessionUser } from "../session/sessionTypes";
 import { useWorkspaceSession } from "../session/useWorkspaceSession";
 import { EditorPage } from "./EditorPage";
 import { WorkspaceInvitationCenter } from "./invitations/WorkspaceInvitationCenter";
+import { SettingsDialog } from "./settings/SettingsDialog";
 import { WorkspaceManagerDialog } from "./sidebar/WorkspaceManagerDialog";
 
 interface WorkspaceShellProps {
@@ -23,6 +24,7 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
   const [invites, setInvites] = useState<ReceivedWorkspaceInvite[]>([]);
   const [isInvitationsOpen, setIsInvitationsOpen] = useState(false);
   const [isManagerOpen, setIsManagerOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const inviteLoadSequence = useRef(0);
   const openedWorkspaceId = useRef("");
   const repository = useMemo(
@@ -62,12 +64,13 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
   }, [refreshInvites]);
 
   useEffect(() => {
-    if (isManagerOpen && openedWorkspaceId.current
+    if ((isManagerOpen || isSettingsOpen) && openedWorkspaceId.current
       && openedWorkspaceId.current !== session.snapshot?.summary.id) {
       openedWorkspaceId.current = session.snapshot?.summary.id ?? "";
       setIsManagerOpen(false);
+      setIsSettingsOpen(false);
     }
-  }, [isManagerOpen, session.snapshot?.summary.id]);
+  }, [isManagerOpen, isSettingsOpen, session.snapshot?.summary.id]);
 
   if (session.isLoading) {
     return <main aria-label="正在加载工作区" className="grid min-h-dvh place-items-center" role="status">正在加载工作区</main>;
@@ -86,6 +89,11 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
   const openManager = () => {
     openedWorkspaceId.current = session.snapshot!.summary.id;
     setIsManagerOpen(true);
+  };
+
+  const openSettings = () => {
+    openedWorkspaceId.current = session.snapshot!.summary.id;
+    setIsSettingsOpen(true);
   };
 
   const acceptInvite = async (inviteId: string) => {
@@ -117,6 +125,7 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
         onDeleteDocument={mode === "database" ? session.deleteDocument : undefined}
         onDuplicateDocument={mode === "database" ? session.duplicateDocument : undefined}
         onManageWorkspaces={openManager}
+        onOpenSettings={mode === "database" ? openSettings : undefined}
         onMarkdownImported={mode === "database" ? session.reload : undefined}
         onAiTaskCommitted={mode === "database" ? session.installRemoteDocumentSnapshot : undefined}
         onOpenInvites={mode === "database" ? () => setIsInvitationsOpen(true) : undefined}
@@ -144,18 +153,29 @@ export function WorkspaceShell({ mode, sessionUser, onSignOut }: WorkspaceShellP
       ) : null}
       <WorkspaceManagerDialog
         catalog={session.catalog!}
-        currentUserId={sessionUser?.id}
         error={session.error}
         isTransitioning={session.isTransitioning}
         lifecycleEnabled={mode === "database"}
         onClose={() => setIsManagerOpen(false)}
         onCreate={session.createWorkspace}
-        onMemberChanged={() => void session.reload()}
-        onRename={session.renameWorkspace}
         onSwitch={session.switchWorkspace}
         open={isManagerOpen}
         session={session}
       />
+      {mode === "database" ? (
+        <SettingsDialog
+          currentUserId={sessionUser?.id}
+          error={session.error}
+          isTransitioning={session.isTransitioning}
+          lifecycleEnabled
+          onClose={() => setIsSettingsOpen(false)}
+          onMemberChanged={() => void session.reload()}
+          onRename={session.renameWorkspace}
+          open={isSettingsOpen}
+          session={session}
+          workspace={session.snapshot.summary}
+        />
+      ) : null}
     </>
   );
 }
