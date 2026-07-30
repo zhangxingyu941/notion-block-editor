@@ -39,9 +39,8 @@ COLLAB_ALLOWED_ORIGINS=https://nexus.example.com
 
 # AI 默认关闭。完成供应商合同、隐私和容量审查后再改为 true。
 AI_ENABLED=false
-AI_BASE_URL=https://ai-provider.example.com/v1
-AI_API_KEY=<provider-secret>
-AI_CHAT_MODEL=<fixed-chat-model>
+AI_EMBEDDING_BASE_URL=https://embedding-provider.example.com/v1
+AI_EMBEDDING_API_KEY=<embedding-provider-secret>
 AI_EMBEDDING_MODEL=<fixed-embedding-model>
 AI_REQUEST_TIMEOUT_MS=60000
 AI_MAX_INPUT_CHARS=50000
@@ -71,9 +70,9 @@ pnpm auth:keygen
 
 ### AI 生产边界
 
-当前 AI 工作台提供文本改写、任务提取和带可信来源的工作区问答入口；所有请求仍由服务端 Provider、运行编排、配额、取消、指标和能力 API 统一约束。`AI_ENABLED=true` 只有在 `AI_BASE_URL`、`AI_API_KEY`、两个模型名和 `REDIS_URL` 都有效时才会启用；生产 `AI_BASE_URL` 必须使用 HTTPS，且不能由任何请求参数覆盖。
+当前 AI 工作台提供文本改写、任务提取和带可信来源的工作区问答入口；所有请求仍由服务端 Provider、运行编排、配额、取消、指标和能力 API 统一约束。`AI_ENABLED=true` 只有在 `AI_EMBEDDING_BASE_URL`、`AI_EMBEDDING_API_KEY`、`AI_EMBEDDING_MODEL` 和 `REDIS_URL` 都有效时才会启用共享 Embedding；生产 Embedding Base URL 必须使用 HTTPS。
 
-Provider 只能由 Web 服务端访问。不得把 `AI_API_KEY`、Provider URL、模型名或内部提示词注入 `NEXT_PUBLIC_*`、浏览器代码、前端日志或 API 响应。M10.1 默认不在数据库、日志或指标中保存提示词、文档正文、模型答案或 Provider 原始响应；`ai_generation_runs` 只保留状态、稳定错误码、Token 用量和运行元数据。
+Provider 只能由 Web 服务端访问。不得把 `AI_EMBEDDING_API_KEY`、个人 Chat Key、Provider URL、模型名或内部提示词注入 `NEXT_PUBLIC_*`、浏览器代码、前端日志或 API 响应。个人 Chat Key 通过设置弹窗保存，使用 `AUTH_HASH_SECRET` 派生的 AES-256-GCM 密钥加密后仅供当前用户调用；`ai_generation_runs` 只保留状态、稳定错误码、Token 用量和运行元数据。
 
 Redis 并发租约为 `AI_REQUEST_TIMEOUT_MS + 60000` 毫秒，避免长请求在 Provider 超时前失去并发占位。运行进入 `running` 时会以 Provider 即将启动的时间刷新同样长度的数据库过期时间，防止前置准入和锁等待压缩实际请求窗口。
 
@@ -87,13 +86,13 @@ Redis 并发租约为 `AI_REQUEST_TIMEOUT_MS + 60000` 毫秒，避免长请求�
 
 ### M10.4 AI 工作区问答
 
-语义问答依赖异步文档索引，因此 Web 与 `worker` 必须使用相同的 `AI_ENABLED`、Provider、聊天模型、embedding 模型、限额、超时和 `REDIS_URL` 配置。启用时应先确保 `worker` 已运行；它会在启动时扫描未索引或模型已变更的当前文档版本，并按文档写入后的后台任务建立索引。
+语义问答依赖异步文档索引，因此 Web 与 `worker` 必须使用相同的 `AI_ENABLED`、`AI_EMBEDDING_*`、限额、超时和 `REDIS_URL` 配置。启用时应先确保 `worker` 已运行；它会在启动时扫描未索引或模型已变更的当前文档版本，并按文档写入后的后台任务建立索引。
 
 问答只检索当前用户在当前工作区可读取、且 revision 与 embedding 模型均匹配的文本块。答案流中的来源由服务端确定，浏览器不会提交来源、向量或文档正文。没有可用索引但仍有待处理文档时，API 返回 `indexing`；没有可信依据时返回 `no_grounding`，两种情况都不会调用聊天模型。
 
 设置 `AI_ENABLED=false` 会拒绝新的问答请求并停止新的索引投递，不删除已有 embedding 或业务文档。worker 会取消历史遗留的 `ai.document-index` 队列任务，而不是把它们记为未知任务失败；重新启用后，启动扫描会为当前 revision 重新投递所需任务。
 
-embedding 会将可转换文本发送给配置的 AI Provider。启用前仍须独立完成供应商合同、区域、数据保留、删除机制和“不用于训练”等合规审查；不要将文档正文、提问、回答、向量或 `AI_API_KEY` 写入日志、指标标签、告警摘要或工单。
+Embedding 会将可转换文本发送给共享 Provider。文档索引和问题向量化的费用由 `AI_EMBEDDING_API_KEY` 所属项目账户承担；改写、任务提取和问答答案由当前用户的个人 Chat Key 支付。个人 Chat 模型列表由服务端请求 OpenAI 兼容的 `/models` 获取，用户也可以手动输入模型 ID。启用前仍须独立完成供应商合同、区域、数据保留、删除机制和“不用于训练”等合规审查；不要将文档正文、提问、回答、向量、个人 Chat Key 或 `AI_EMBEDDING_API_KEY` 写入日志、指标标签、告警摘要或工单。
 
 ## 3. 启动与验证
 
@@ -148,7 +147,7 @@ docker compose exec prometheus wget -qO- http://127.0.0.1:9090/api/v1/targets
 
 targets 中 `nexus-web`、`nexus-worker` 和 `nexus-collaboration` 必须均为 `up`。出现 `401` 时检查三个应用服务与 Prometheus 的 `METRICS_TOKEN` 是否来自同一环境值；连接拒绝时检查对应服务健康状态和内部端口 `3000`、`9464`、`9465`。
 
-回滚包含全服务可观测性的版本前，先执行 `docker compose stop grafana prometheus` 停止访问和抓取，再部署旧版应用。若要删除观测历史，只删除 Compose 标记为 `prometheus_data` 和 `grafana_data` 的卷；不得删除 `postgres_data`、`redis_data` 或 `uploads_data`。回滚 M10.1 时先设置 `AI_ENABLED=false` 并部署旧版应用，保留 `ai_generation_runs` 和 `ai_usage_daily` 供审计，不执行 `DROP TABLE` 或删除迁移记录。不要把 `METRICS_TOKEN`、`GRAFANA_ADMIN_PASSWORD` 或 `AI_API_KEY` 写进日志、告警摘要或工单。
+回滚包含全服务可观测性的版本前，先执行 `docker compose stop grafana prometheus` 停止访问和抓取，再部署旧版应用。若要删除观测历史，只删除 Compose 标记为 `prometheus_data` 和 `grafana_data` 的卷；不得删除 `postgres_data`、`redis_data` 或 `uploads_data`。回滚时先设置 `AI_ENABLED=false` 并部署旧版应用，保留 `ai_generation_runs`、`ai_usage_daily` 和 `user_ai_settings` 供审计或后续恢复，不执行 `DROP TABLE` 或删除迁移记录。不要把 `METRICS_TOKEN`、`GRAFANA_ADMIN_PASSWORD`、个人 Chat Key 或 `AI_EMBEDDING_API_KEY` 写进日志、告警摘要或工单。
 
 ## 4. HTTPS 与 WebSocket 反向代理
 

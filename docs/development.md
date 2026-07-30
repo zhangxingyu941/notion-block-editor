@@ -49,7 +49,7 @@ Web 默认监听 `http://localhost:3000`，协同服务默认监听 `ws://localh
 
 ### 本地 AI 基础设施
 
-M10.1 只提供服务端 AI 基础设施、能力查询和运行取消 API，尚未开放文本改写、任务提取或文档问答的最终用户入口。浏览器不得直接连接 Provider；`AI_API_KEY`、Provider 地址、模型名和内部提示词只允许 Web 服务端读取。
+AI 功能使用两条独立配置链：共享 Embedding 服务由环境变量提供，个人 Chat 服务由已登录用户在设置弹窗中维护。浏览器不得直接连接 Provider；`AI_EMBEDDING_API_KEY`、个人 Chat Key、Provider 地址、模型名和内部提示词只允许服务端读取。
 
 启动确定性 OpenAI 兼容假服务：
 
@@ -61,11 +61,12 @@ pnpm dev:ai-fake
 
 ```dotenv
 AI_ENABLED=true
-AI_BASE_URL=http://127.0.0.1:4010/v1
-AI_API_KEY=fake-local-key
-AI_CHAT_MODEL=fake-chat
+AI_EMBEDDING_BASE_URL=http://127.0.0.1:4010/v1
+AI_EMBEDDING_API_KEY=fake-local-key
 AI_EMBEDDING_MODEL=fake-embedding
 ```
+
+以上变量仅启用文档索引和问题向量化。启动 Web 后，以测试账号进入侧栏底部的“设置 > 个人 Chat”，填入 `http://127.0.0.1:4010/v1`、`fake-local-key` 和 `fake-chat`；也可以先显式获取 `/models` 列表，再选择或手动输入模型 ID。个人 Key 经服务端加密保存，不写入 `.env`。
 
 也可以只用 Compose profile 启动假服务；它仅绑定宿主机回环地址，普通 `docker compose up` 不会启动它：
 
@@ -173,9 +174,10 @@ sum(rate(nexus_ai_requests_total[5m])) by (operation, outcome)
 | `BACKGROUND_JOB_CONCURRENCY` | 单个后台 worker 同时处理的任务数，默认 `4` |
 | `SMTP_*` | 本地可使用真实 SMTP；E2E 可使用 `AUTH_MAIL_CAPTURE_FILE` 捕获邮件 |
 | `AI_ENABLED` | AI 总开关，默认 `false`；其余必需配置不完整时仍保持关闭 |
-| `AI_BASE_URL` | OpenAI 兼容 `/v1` 地址；本地仅允许回环或内部服务 HTTP |
-| `AI_API_KEY` | 仅服务端使用的 Provider 密钥，假服务可填写任意非空测试值 |
-| `AI_CHAT_MODEL` / `AI_EMBEDDING_MODEL` | 服务端固定模型名，不接受浏览器覆盖 |
+| `AI_EMBEDDING_BASE_URL` | 共享 OpenAI 兼容 Embedding `/v1` 地址；本地仅允许回环或内部服务 HTTP |
+| `AI_EMBEDDING_API_KEY` | 仅服务端使用的共享 Embedding Provider 密钥，假服务可填写任意非空测试值 |
+| `AI_EMBEDDING_MODEL` | 共享 Embedding 模型名；文档索引和问题向量化固定使用该模型 |
+| 个人 Chat 配置 | 在设置弹窗中由当前用户保存 Base URL、API Key 和模型；改写、任务提取和问答答案使用该用户的 Key |
 | `AI_REQUEST_TIMEOUT_MS` | Provider 请求超时，默认 `60000` 毫秒 |
 | `AI_MAX_INPUT_CHARS` / `AI_MAX_OUTPUT_TOKENS` | 单次输入/输出上限，默认 `50000` 字符和 `2048` Token |
 | `AI_MAX_CONCURRENT_STREAMS_PER_USER` / `AI_REQUESTS_PER_MINUTE_PER_USER` | 用户并发流/每分钟请求限制，默认 `2` / `10` |
