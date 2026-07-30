@@ -16,7 +16,6 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/ai/tasks
   if (!hasDatabaseConfiguration()) return aiErrorResponse(new AiDomainError("ai_disabled"));
 
   const services = createPostgresServices();
-  if (!services.aiOrchestrator) return aiErrorResponse(new AiDomainError("ai_disabled"));
   const { workspaceId } = await context.params;
   const service = new AiTaskCommitService({
     authorization: services.documentAuthorization,

@@ -1,20 +1,25 @@
 import { NextResponse } from "next/server";
 import { AI_USER_OPERATIONS } from "@/server/ai/aiTypes";
-import type { AiConfig } from "@/server/ai/aiConfig";
+import type { AiRuntimeConfig, EmbeddingConfig } from "@/server/ai/aiConfig";
 import type { PostgresAiQuotaStore } from "@/server/ai/postgresAiQuotaStore";
+import type { UserChatServices } from "@/server/ai/userChatServices";
 import type { PostgresAuthStore } from "@/server/postgresAuthStore";
 import { getSessionToken } from "@/server/sessionCookie";
 
 interface AiCapabilitiesDependencies {
   authStore: Pick<PostgresAuthStore, "getUserBySessionToken">;
-  config: AiConfig;
+  createUserChatServices(userId: string): Promise<UserChatServices | null>;
+  embeddingConfig: EmbeddingConfig;
   quota: Pick<PostgresAiQuotaStore, "remainingUserTokens">;
+  runtimeConfig: AiRuntimeConfig;
 }
 
 export function createAiCapabilitiesHandlers({
   authStore,
-  config,
+  createUserChatServices,
+  embeddingConfig,
   quota,
+  runtimeConfig,
 }: AiCapabilitiesDependencies) {
   return {
     async GET(request: Request) {
@@ -22,11 +27,12 @@ export function createAiCapabilitiesHandlers({
       if (!user) return authenticationRequiredResponse();
 
       const limits = {
-        maxInputChars: config.limits.maxInputChars,
-        maxOutputTokens: config.limits.maxOutputTokens,
+        maxInputChars: runtimeConfig.limits.maxInputChars,
+        maxOutputTokens: runtimeConfig.limits.maxOutputTokens,
       };
-      if (!config.enabled) {
+      if (!runtimeConfig.enabled) {
         return NextResponse.json({
+          embeddingAvailable: false,
           enabled: false,
           limits,
           operations: [],
@@ -34,14 +40,21 @@ export function createAiCapabilitiesHandlers({
         });
       }
 
-      const dailyTokens = config.limits.dailyTokensPerUser;
+      const chatServices = await createUserChatServices(user.id).catch(() => null);
+      const enabled = chatServices !== null;
+      const dailyTokens = runtimeConfig.limits.dailyTokensPerUser;
       return NextResponse.json({
-        enabled: true,
+        embeddingAvailable: embeddingConfig.enabled,
+        enabled,
         limits,
-        operations: AI_USER_OPERATIONS,
+        operations: enabled
+          ? AI_USER_OPERATIONS.filter((operation) => operation !== "ask" || embeddingConfig.enabled)
+          : [],
         quota: {
           dailyTokens,
-          remainingTokens: await quota.remainingUserTokens(user.id, dailyTokens),
+          remainingTokens: enabled
+            ? await quota.remainingUserTokens(user.id, dailyTokens)
+            : 0,
         },
       });
     },

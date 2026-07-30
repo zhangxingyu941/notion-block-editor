@@ -13,7 +13,9 @@ export const GET = withApiObservability("/api/ai/capabilities", async (
   const services = createPostgresServices();
   return createAiCapabilitiesHandlers({
     authStore: services.authStore,
-    config: services.aiConfig,
+    createUserChatServices: services.createUserChatServices,
+    embeddingConfig: services.embeddingConfig,
     quota: services.aiQuotaStore,
+    runtimeConfig: services.aiRuntimeConfig,
   }).GET(request);
 });

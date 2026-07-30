@@ -14,17 +14,19 @@ interface AiTaskExtractionAuthStore {
 
 interface AiTaskExtractionHandlerDependencies {
   authStore: AiTaskExtractionAuthStore;
-  service: Pick<AiTaskExtractionService, "prepare" | "stream">;
+  createService(userId: string): Promise<Pick<AiTaskExtractionService, "prepare" | "stream"> | null>;
 }
 
 export function createAiTaskExtractionHandlers({
   authStore,
-  service,
+  createService,
 }: AiTaskExtractionHandlerDependencies) {
   return {
     async POST(request: Request, workspaceId: string) {
       const user = await authStore.getUserBySessionToken(getSessionToken(request));
       if (!user) return authenticationRequiredResponse();
+      const service = await createService(user.id).catch(() => null);
+      if (!service) return aiErrorResponse(new AiDomainError("ai_personal_config_required"));
 
       const idempotencyKey = request.headers.get("Idempotency-Key")?.trim();
       if (!idempotencyKey) return aiErrorResponse(new AiDomainError("invalid_model_output"));

@@ -16,19 +16,26 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/ai/ask",
   if (!hasDatabaseConfiguration()) return aiErrorResponse(new AiDomainError("ai_disabled"));
 
   const services = createPostgresServices();
-  if (!services.aiOrchestrator) return aiErrorResponse(new AiDomainError("ai_disabled"));
+  if (!services.aiRuntimeConfig.enabled) return aiErrorResponse(new AiDomainError("ai_disabled"));
+  if (!services.embeddingAiOrchestrator || !services.embeddingConfig.enabled) {
+    return aiErrorResponse(new AiDomainError("embedding_unavailable"));
+  }
   const { workspaceId } = await context.params;
-  const service = new AiWorkspaceQaService({
-    authorization: services.documentAuthorization,
-    documents: services.documentStore,
-    embeddingModel: services.aiConfig.embeddingModel,
-    indexStore: services.aiDocumentIndexStore,
-    maxOutputTokens: services.aiConfig.limits.maxOutputTokens,
-    members: services.workspaceMemberStore,
-    orchestrator: services.aiOrchestrator,
-  });
   return createAiWorkspaceQaHandlers({
     authStore: services.authStore,
-    service,
+    async createService(userId) {
+      const chat = await services.createUserChatServices(userId);
+      if (!chat) return null;
+      return new AiWorkspaceQaService({
+        authorization: services.documentAuthorization,
+        chatOrchestrator: chat.orchestrator,
+        documents: services.documentStore,
+        embeddingModel: services.embeddingConfig.embeddingModel,
+        embeddingOrchestrator: services.embeddingAiOrchestrator,
+        indexStore: services.aiDocumentIndexStore,
+        maxOutputTokens: chat.config.limits.maxOutputTokens,
+        members: services.workspaceMemberStore,
+      });
+    },
   }).POST(request, workspaceId);
 });

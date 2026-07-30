@@ -14,17 +14,19 @@ interface AiTextTransformAuthStore {
 
 interface AiTextTransformHandlerDependencies {
   authStore: AiTextTransformAuthStore;
-  service: Pick<AiTextTransformService, "prepare" | "stream">;
+  createService(userId: string): Promise<Pick<AiTextTransformService, "prepare" | "stream"> | null>;
 }
 
 export function createAiTextTransformHandlers({
   authStore,
-  service,
+  createService,
 }: AiTextTransformHandlerDependencies) {
   return {
     async POST(request: Request, workspaceId: string) {
       const user = await authStore.getUserBySessionToken(getSessionToken(request));
       if (!user) return authenticationRequiredResponse();
+      const service = await createService(user.id).catch(() => null);
+      if (!service) return aiErrorResponse(new AiDomainError("ai_personal_config_required"));
 
       const idempotencyKey = request.headers.get("Idempotency-Key")?.trim();
       if (!idempotencyKey) return aiErrorResponse(new AiDomainError("invalid_model_output"));

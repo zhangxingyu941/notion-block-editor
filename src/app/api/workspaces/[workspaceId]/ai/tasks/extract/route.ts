@@ -16,18 +16,21 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/ai/tasks
   if (!hasDatabaseConfiguration()) return aiErrorResponse(new AiDomainError("ai_disabled"));
 
   const services = createPostgresServices();
-  if (!services.aiOrchestrator) return aiErrorResponse(new AiDomainError("ai_disabled"));
+  if (!services.aiRuntimeConfig.enabled) return aiErrorResponse(new AiDomainError("ai_disabled"));
   const { workspaceId } = await context.params;
-  const service = new AiTaskExtractionService({
-    authorization: services.documentAuthorization,
-    documents: services.documentStore,
-    maxInputChars: services.aiConfig.limits.maxInputChars,
-    maxOutputTokens: services.aiConfig.limits.maxOutputTokens,
-    members: services.workspaceMemberStore,
-    orchestrator: services.aiOrchestrator,
-  });
   return createAiTaskExtractionHandlers({
     authStore: services.authStore,
-    service,
+    async createService(userId) {
+      const chat = await services.createUserChatServices(userId);
+      if (!chat) return null;
+      return new AiTaskExtractionService({
+        authorization: services.documentAuthorization,
+        documents: services.documentStore,
+        maxInputChars: chat.config.limits.maxInputChars,
+        maxOutputTokens: chat.config.limits.maxOutputTokens,
+        members: services.workspaceMemberStore,
+        orchestrator: chat.orchestrator,
+      });
+    },
   }).POST(request, workspaceId);
 });
