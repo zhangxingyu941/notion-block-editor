@@ -12,6 +12,13 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const EMPTY_SETTINGS: PersonalAiSettings = {
   chatBaseUrl: "",
@@ -31,7 +38,9 @@ const EMPTY_SETTINGS: PersonalAiSettings = {
 export function PersonalChatSettingsPanel() {
   const [settings, setSettings] = useState<PersonalAiSettings>(EMPTY_SETTINGS);
   const [chatBaseUrl, setChatBaseUrl] = useState("");
-  const [chatModel, setChatModel] = useState("");
+  const [selectedChatModel, setSelectedChatModel] = useState("");
+  const [manualChatModel, setManualChatModel] = useState("");
+  const [useManualChatModel, setUseManualChatModel] = useState(true);
   const [apiKey, setApiKey] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -39,6 +48,7 @@ export function PersonalChatSettingsPanel() {
   const [isSaving, setIsSaving] = useState(false);
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
+  const chatModel = useManualChatModel ? manualChatModel : selectedChatModel;
 
   useEffect(() => {
     let cancelled = false;
@@ -47,7 +57,9 @@ export function PersonalChatSettingsPanel() {
         if (cancelled) return;
         setSettings(next);
         setChatBaseUrl(next.chatBaseUrl);
-        setChatModel(next.chatModel);
+        setSelectedChatModel("");
+        setManualChatModel(next.chatModel);
+        setUseManualChatModel(true);
       })
       .catch((caught) => {
         if (!cancelled) setError(messageFromError(caught));
@@ -70,6 +82,14 @@ export function PersonalChatSettingsPanel() {
         chatBaseUrl,
       });
       setModels(result.models);
+      if (result.models.length > 0 && (!chatModel || result.models.includes(chatModel))) {
+        setSelectedChatModel(chatModel);
+        setUseManualChatModel(false);
+      } else {
+        setSelectedChatModel("");
+        setManualChatModel(chatModel);
+        setUseManualChatModel(true);
+      }
     } catch (caught) {
       setError(messageFromError(caught));
     } finally {
@@ -90,7 +110,14 @@ export function PersonalChatSettingsPanel() {
       });
       setSettings(next);
       setChatBaseUrl(next.chatBaseUrl);
-      setChatModel(next.chatModel);
+      if (models.includes(next.chatModel)) {
+        setSelectedChatModel(next.chatModel);
+        setUseManualChatModel(false);
+      } else {
+        setSelectedChatModel("");
+        setManualChatModel(next.chatModel);
+        setUseManualChatModel(true);
+      }
       setApiKey("");
     } catch (caught) {
       setError(messageFromError(caught));
@@ -107,7 +134,9 @@ export function PersonalChatSettingsPanel() {
       await clearPersonalAiSettings();
       setSettings(EMPTY_SETTINGS);
       setChatBaseUrl("");
-      setChatModel("");
+      setSelectedChatModel("");
+      setManualChatModel("");
+      setUseManualChatModel(true);
       setApiKey("");
       setModels([]);
     } catch (caught) {
@@ -148,7 +177,15 @@ export function PersonalChatSettingsPanel() {
           Chat Base URL
           <Input
             autoComplete="url"
-            onChange={(event) => setChatBaseUrl(event.target.value)}
+            onChange={(event) => {
+              const nextBaseUrl = event.target.value;
+              if (nextBaseUrl === chatBaseUrl) return;
+              setChatBaseUrl(nextBaseUrl);
+              setModels([]);
+              setSelectedChatModel("");
+              setManualChatModel(chatModel);
+              setUseManualChatModel(true);
+            }}
             placeholder="https://api.example.com/v1"
             value={chatBaseUrl}
           />
@@ -167,19 +204,48 @@ export function PersonalChatSettingsPanel() {
           />
         </label>
 
-        <div className="grid gap-2">
-          <label className="grid min-w-0 gap-2 text-sm font-medium">
-            Chat 模型
+        <div className="grid min-w-0 gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium">Chat 模型</span>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <input
+                checked={useManualChatModel}
+                className="size-4 accent-primary"
+                disabled={models.length === 0}
+                onChange={(event) => {
+                  if (event.target.checked) {
+                    setManualChatModel(selectedChatModel || manualChatModel);
+                    setUseManualChatModel(true);
+                    return;
+                  }
+                  setUseManualChatModel(false);
+                }}
+                type="checkbox"
+              />
+              手动指定模型 ID
+            </label>
+          </div>
+          {useManualChatModel ? (
             <Input
-              list="personal-chat-models"
-              onChange={(event) => setChatModel(event.target.value)}
-              placeholder="选择或输入模型 ID"
-              value={chatModel}
+              aria-label="Chat 模型 ID"
+              onChange={(event) => setManualChatModel(event.target.value)}
+              placeholder="输入模型 ID"
+              value={manualChatModel}
             />
-          </label>
-          <datalist id="personal-chat-models">
-            {models.map((model) => <option key={model} value={model} />)}
-          </datalist>
+          ) : (
+            <Select onValueChange={setSelectedChatModel} value={selectedChatModel || undefined}>
+              <SelectTrigger aria-label="Chat 模型" className="w-full min-w-0">
+                <SelectValue placeholder="选择已发现的模型" />
+              </SelectTrigger>
+              <SelectContent className="max-w-[calc(100vw-3rem)]" position="popper">
+                {models.map((model) => (
+                  <SelectItem className="min-w-0 break-all whitespace-normal" key={model} value={model}>
+                    {model}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               disabled={isDiscovering || !chatBaseUrl.trim()}
