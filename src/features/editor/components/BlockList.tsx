@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { RefObject } from "react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CollaborationDocument } from "../collaboration/collaborationTypes";
 import type { Block, BlockData, BlockStatus, BlockType } from "../model/block";
 import type { ChangeBlockTypeOptions } from "../model/documentBlockOperations";
@@ -150,10 +150,15 @@ export function BlockList({
       }),
     );
   }, [blocks]);
+  const estimateSize = useCallback(
+    (index: number) => estimateBlockSize(blocks[index]),
+    [blocks],
+  );
+  const getItemKey = useCallback((index: number) => blocks[index].id, [blocks]);
   const virtualizer = useVirtualizer({
     count: shouldVirtualize ? blocks.length : 0,
-    estimateSize: (index) => estimateBlockSize(blocks[index]),
-    getItemKey: (index) => blocks[index].id,
+    estimateSize,
+    getItemKey,
     getScrollElement: () => scrollElementRef.current,
     initialRect: { height: 600, width: 1024 },
     overscan: 8,
