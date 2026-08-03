@@ -17,7 +17,9 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/ai/ask",
 
   const services = createPostgresServices();
   if (!services.aiRuntimeConfig.enabled) return aiErrorResponse(new AiDomainError("ai_disabled"));
-  if (!services.embeddingAiOrchestrator || !services.embeddingConfig.enabled) {
+  const embeddingConfig = services.embeddingConfig;
+  const embeddingOrchestrator = services.embeddingAiOrchestrator;
+  if (!embeddingOrchestrator || !embeddingConfig.enabled) {
     return aiErrorResponse(new AiDomainError("embedding_unavailable"));
   }
   const { workspaceId } = await context.params;
@@ -30,8 +32,8 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/ai/ask",
         authorization: services.documentAuthorization,
         chatOrchestrator: chat.orchestrator,
         documents: services.documentStore,
-        embeddingModel: services.embeddingConfig.embeddingModel,
-        embeddingOrchestrator: services.embeddingAiOrchestrator,
+        embeddingModel: embeddingConfig.embeddingModel,
+        embeddingOrchestrator,
         indexStore: services.aiDocumentIndexStore,
         maxOutputTokens: chat.config.limits.maxOutputTokens,
         members: services.workspaceMemberStore,

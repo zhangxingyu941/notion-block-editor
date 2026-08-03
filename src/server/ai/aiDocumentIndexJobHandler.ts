@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import type { Pool } from "pg";
 import {
   RetryableBackgroundJobError,
-  type BackgroundJob,
   type BackgroundJobHandler,
 } from "../backgroundJobWorker";
+import type { BackgroundJob } from "../backgroundJobQueue";
 import type { AiOrchestrator } from "./aiOrchestrator";
 import {
   hashAiDocumentChunk,

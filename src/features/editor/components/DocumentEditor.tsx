@@ -456,12 +456,7 @@ export function DocumentEditor({
           onOpenWorkspaceQaSource={onOpenAiWorkspaceQaSource}
           onPrepareGeneration={onPrepareAiGeneration}
           onReplaceCurrentSelection={replaceCurrentAiSelection}
-          onTaskCommitted={onAiTaskCommitted ? (snapshot) => {
-            const existingBlockIds = new Set(documentRef.current.blocks.map((block) => block.id));
-            const firstCreated = snapshot.document.blocks.find((block) => !existingBlockIds.has(block.id));
-            if (firstCreated) setFocusBlockId(firstCreated.id);
-            onAiTaskCommitted(snapshot);
-          } : undefined}
+          onTaskCommitted={onAiTaskCommitted}
           selection={aiSelection}
           workspaceId={workspaceId}
           workspaceMembers={workspaceMembers}

@@ -164,6 +164,7 @@ export function EditorPage({
   const [undoDeleteNotice, setUndoDeleteNotice] = useState<UndoDeleteNotice | null>(null);
   const [focusBlockId, setFocusBlockId] = useState<string | null>(null);
   const pendingBlockCutRef = useRef<PendingBlockCut | null>(null);
+  const activeDocumentRef = useRef<EditorDocument | null>(null);
   const { copy: copyBlocks, read: readBlockClipboard } = useBlockClipboard();
   const workspaceRole = workspaceSummary.role;
   const canWriteActiveDocument = documentCanWrite ?? workspaceRole !== "viewer";
@@ -199,6 +200,20 @@ export function EditorPage({
   }, [isSidebarOpen]);
 
   const activeDocument = workspace ? getActiveDocument(workspace) : null;
+
+  useEffect(() => {
+    activeDocumentRef.current = activeDocument;
+  }, [activeDocument]);
+
+  const handleAiTaskCommitted = useCallback((snapshot: DocumentSnapshot) => {
+    const currentDocument = activeDocumentRef.current;
+    if (currentDocument) {
+      const existingBlockIds = new Set(currentDocument.blocks.map((block) => block.id));
+      const firstCreated = snapshot.document.blocks.find((block) => !existingBlockIds.has(block.id));
+      if (firstCreated) setFocusBlockId(firstCreated.id);
+    }
+    onAiTaskCommitted?.(snapshot);
+  }, [onAiTaskCommitted]);
   const workspaceActivities = workspace ? getWorkspaceActivities(workspace) : [];
   const activeDocumentActivities = activeDocument
     ? workspaceActivities.filter((activity) => activity.documentId === activeDocument.id)
@@ -812,7 +827,7 @@ export function EditorPage({
         isReadOnly={!canWriteActiveDocument}
         markdownTarget={markdownTarget}
         onOpenInvites={onOpenInvites}
-        onAiTaskCommitted={onAiTaskCommitted}
+        onAiTaskCommitted={handleAiTaskCommitted}
         onOpenAiWorkspaceQaSource={workspaceQaEnabled ? handleOpenWorkspaceQaSource : undefined}
         onPrepareAiGeneration={onPrepareAiGeneration}
         onSignOut={onSignOut}

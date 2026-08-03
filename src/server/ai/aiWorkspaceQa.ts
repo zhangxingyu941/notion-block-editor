@@ -188,7 +188,7 @@ export class AiWorkspaceQaService {
         workspaceId: prepared.workspaceId,
       }, signal)) {
         if (event.type === "run") {
-          yield event;
+          yield { operation: "ask", runId: event.runId, type: "run" };
           yield { sources: prepared.sources, type: "sources" };
           emittedSources = true;
         } else if (event.type === "delta" || event.type === "usage" || event.type === "done"
