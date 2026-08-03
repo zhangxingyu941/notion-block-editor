@@ -4,6 +4,12 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.12.1",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "leveldown"
+    ]
+  },
   "scripts": {
     "dev": "next dev",
     "dev:ai-fake": "tsx scripts/fake-ai-provider.ts",
