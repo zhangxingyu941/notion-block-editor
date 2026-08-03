@@ -58,6 +58,8 @@ services:
     build:
       context: .
       target: runner
+      env_file:
+        - .env
       args:
         NODE_IMAGE: ${NODE_IMAGE:-node:20-alpine}
         NEXT_PUBLIC_COLLABORATION_URL: ${NEXT_PUBLIC_COLLABORATION_URL:-ws://localhost:1234}
