@@ -82,7 +82,7 @@ describe("explicit workspace history route", () => {
     const documentAuthorization = {
       requireWorkspaceDocumentAction: vi.fn().mockRejectedValue(new DocumentNotFoundError()),
     };
-    const documentStore = { listDocumentVersions: vi.fn(), restoreDocumentVersion: vi.fn() };
+    const documentStore = { listDocumentVersions: vi.fn(), prepareRestoredDocument: vi.fn(), restoreDocumentVersion: vi.fn() };
     const deniedHandlers = createDocumentHistoryRouteHandlers({
       authStore: { getUserBySessionToken: vi.fn().mockResolvedValue({ id: "editor-1" }) },
       documentAuthorization,
@@ -116,6 +116,7 @@ describe("explicit workspace history route", () => {
     };
     const documentStore = {
       listDocumentVersions: vi.fn(),
+      prepareRestoredDocument: vi.fn(),
       restoreDocumentVersion: vi.fn().mockResolvedValue({ document: restoredDocument }),
     };
     const handlers = createDocumentHistoryRouteHandlers({

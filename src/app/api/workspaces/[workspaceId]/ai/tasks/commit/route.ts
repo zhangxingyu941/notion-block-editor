@@ -1,6 +1,7 @@
 import { createPostgresServices } from "@/server/applicationServices";
 import { AiDomainError, aiErrorResponse } from "@/server/ai/aiErrors";
 import { AiTaskCommitService } from "@/server/ai/aiTaskCommit";
+import { createCollaborationDocumentWriterFromEnvironment } from "@/server/collaborationDocumentWriter";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
 import { withApiObservability } from "@/server/httpObservability";
 import { createAiTaskCommitHandlers } from "./handlers";
@@ -19,6 +20,7 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/ai/tasks
   const { workspaceId } = await context.params;
   const service = new AiTaskCommitService({
     authorization: services.documentAuthorization,
+    documentWriter: createCollaborationDocumentWriterFromEnvironment(),
     documents: services.documentStore,
     members: services.workspaceMemberStore,
   });

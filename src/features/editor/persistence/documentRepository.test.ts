@@ -96,6 +96,20 @@ describe("document repository", () => {
     );
   });
 
+  it("persists a document through the collaboration flush route", async () => {
+    const persistResult = { revision: 5, updatedAt: 4321 };
+    const fetchSpy = vi.fn().mockResolvedValueOnce(jsonResponse(persistResult));
+    vi.stubGlobal("fetch", fetchSpy);
+    const repository = createDocumentRepository();
+
+    await expect(repository.persist("public/document-1")).resolves.toEqual(persistResult);
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "/api/documents/public%2Fdocument-1/persist",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
   it("keeps an HTTP status for direct-route error handling", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(jsonResponse({
       error: "文档不存在或无权访问",

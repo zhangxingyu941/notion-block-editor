@@ -376,6 +376,7 @@ export function DocumentEditor({
         <div className="document-scroll min-h-0 min-w-0 overflow-auto" ref={documentScrollRef}>
           <article aria-label="文档编辑区" className="document">
             <DocumentTitleSection
+              collaborationState={collaborationState}
               document={document}
               isReadOnly={isReadOnly}
               openCommentCount={openCommentCount}

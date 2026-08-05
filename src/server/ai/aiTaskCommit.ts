@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { EditorDocument } from "../../features/editor/model/block";
+import { getCollaborationRoomName } from "../../features/editor/collaboration/yjsWorkspaceMapping";
+import type { CollaborationDocumentWriter } from "../collaborationDocumentWriter";
 import {
   createBlock,
   insertBlockAfter,
   touchDocument,
 } from "../../features/editor/model/documentBlockOperations";
 import type { WorkspaceMemberSummary } from "../../shared/workspaceMembers";
+import type { DocumentAccess } from "../../shared/documentAccess";
 import type { DocumentAuthorizationService } from "../documentAuthorization";
 import {
   DocumentRevisionConflictError,
@@ -30,10 +33,18 @@ export interface AiTaskCommitRequest {
   tasks: AiTaskCandidate[];
 }
 
+interface AiTaskCommitDocuments {
+  findWriteRequestResponse: PostgresDocumentStore["findWriteRequestResponse"];
+  loadDocument: PostgresDocumentStore["loadDocument"];
+  recordWriteRequest: PostgresDocumentStore["recordWriteRequest"];
+  saveDocument: PostgresDocumentStore["saveDocument"];
+}
+
 interface AiTaskCommitDependencies {
   authorization: Pick<DocumentAuthorizationService, "requireWorkspaceDocumentAction">;
   blockIdFactory?: () => string;
-  documents: Pick<PostgresDocumentStore, "loadDocument" | "saveDocument">;
+  documentWriter?: CollaborationDocumentWriter | null;
+  documents: AiTaskCommitDocuments;
   members: Pick<PostgresWorkspaceMemberStore, "listMembers">;
   now?: () => number;
 }
@@ -83,13 +94,90 @@ export class AiTaskCommitService {
       request.documentId,
       "write",
     );
+
+    if (this.dependencies.documentWriter) {
+      return this.commitViaCollaboration(request, actor, access);
+    }
+
+    return this.commitViaOcc(request, actor, access);
+  }
+
+  private async commitViaCollaboration(
+    request: AiTaskCommitRequest,
+    actor: { id: string },
+    access: DocumentAccess,
+  ): Promise<DocumentSnapshot> {
+    const existing = await this.dependencies.documents.findWriteRequestResponse(
+      access.workspaceId,
+      access.documentId,
+      request.idempotencyKey,
+    );
+    if (existing) {
+      return existing;
+    }
+
+    const snapshot = await this.dependencies.documents.loadDocument(actor.id, access.publicId);
+    if (snapshot.revision !== request.documentRevision) {
+      throw new AiDomainError("source_changed");
+    }
+
+    readVerifiedTaskSource(snapshot.document.blocks, request.source);
+    const members = await this.dependencies.members.listMembers(actor.id, access.workspaceId);
+    const tasks = validateTaskResult({ tasks: request.tasks }, members);
+    if (tasks.length === 0) throw new AiDomainError("invalid_model_output");
+
+    const document = materializeTasks(
+      snapshot.document,
+      request.source,
+      tasks,
+      new Map(members.map((member) => [member.id, member])),
+      this.now,
+      this.blockIdFactory,
+    );
+
+    const roomName = getCollaborationRoomName(access.workspaceId, access.documentId);
+    let result;
+    try {
+      result = await this.dependencies.documentWriter!.applyDocumentToRoom(roomName, document);
+    } catch (error) {
+      throw new AiDomainError("provider_unavailable", { cause: error });
+    }
+    if (!result) {
+      throw new AiDomainError("provider_unavailable");
+    }
+
+    const response: DocumentSnapshot = {
+      access,
+      document: { ...document, updatedAt: result.updatedAt },
+      revision: result.revision,
+    };
+    try {
+      await this.dependencies.documents.recordWriteRequest(
+        access.workspaceId,
+        access.documentId,
+        request.idempotencyKey,
+        result.revision,
+        response,
+        result.updatedAt,
+      );
+    } catch {
+      // 幂等记录失败不阻断已成功的 apply；最坏情况是重放时多一次 source_changed
+    }
+    return response;
+  }
+
+  private async commitViaOcc(
+    request: AiTaskCommitRequest,
+    actor: { id: string },
+    access: DocumentAccess,
+  ): Promise<DocumentSnapshot> {
     const snapshot = await this.dependencies.documents.loadDocument(actor.id, access.publicId);
     if (snapshot.revision !== request.documentRevision) {
       return this.replayOrRejectStaleRequest(actor.id, access.publicId, snapshot.document, request);
     }
 
     readVerifiedTaskSource(snapshot.document.blocks, request.source);
-    const members = await this.dependencies.members.listMembers(actor.id, workspaceId);
+    const members = await this.dependencies.members.listMembers(actor.id, access.workspaceId);
     const tasks = validateTaskResult({ tasks: request.tasks }, members);
     if (tasks.length === 0) throw new AiDomainError("invalid_model_output");
 

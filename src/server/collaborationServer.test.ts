@@ -24,6 +24,11 @@ async function listen(collaborationServer: ReturnType<typeof createCollaboration
   return `ws://127.0.0.1:${address.port}/workspace%3Aworkspace-1%3Adocument%3Adocument-1`;
 }
 
+function getBaseUrl(collaborationServer: ReturnType<typeof createCollaborationServer>) {
+  const address = collaborationServer.server.address() as AddressInfo;
+  return `http://127.0.0.1:${address.port}`;
+}
+
 function getRejectedStatus(url: string, origin: string) {
   return new Promise<number>((resolve, reject) => {
     const socket = new WebSocket(url, { headers: { Origin: origin } });
@@ -289,5 +294,250 @@ describe("authenticated collaboration server", () => {
 
     await expect(firstClose).resolves.toBe(4403);
     await expect(secondClose).resolves.toBe(4403);
+  });
+
+  describe("internal flush route", () => {
+    function encodeRoom(room: string) {
+      return encodeURIComponent(room);
+    }
+
+    it("rejects internal flush requests without a matching token", async () => {
+      const flushRoom = vi.fn();
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        flushRoom,
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/flush`,
+        {
+          method: "POST",
+          headers: { "X-Internal-Token": "wrong-token" },
+        },
+      );
+
+      expect(response.status).toBe(401);
+      expect(flushRoom).not.toHaveBeenCalled();
+    });
+
+    it("flushes the room and returns the persist result", async () => {
+      const flushRoom = vi.fn().mockResolvedValue({ revision: 9, updatedAt: 4321 });
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        flushRoom,
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/flush`,
+        {
+          method: "POST",
+          headers: { "X-Internal-Token": "shared-secret" },
+        },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ revision: 9, updatedAt: 4321 });
+      expect(flushRoom).toHaveBeenCalledWith(room);
+    });
+
+    it("returns 404 when the room has nothing to flush", async () => {
+      const flushRoom = vi.fn().mockResolvedValue(null);
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        flushRoom,
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/flush`,
+        {
+          method: "POST",
+          headers: { "X-Internal-Token": "shared-secret" },
+        },
+      );
+
+      expect(response.status).toBe(404);
+    });
+
+    it("keeps the health endpoint available alongside the internal route", async () => {
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        flushRoom: vi.fn(),
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+
+      const response = await fetch(baseUrl);
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ service: "collaboration", status: "ok" });
+    });
+  });
+
+  describe("internal apply route", () => {
+    function encodeRoom(room: string) {
+      return encodeURIComponent(room);
+    }
+
+    function documentPayload() {
+      return {
+        blocks: [],
+        id: "document-1",
+        title: "AI 提交",
+        updatedAt: 5000,
+      };
+    }
+
+    it("rejects apply requests without a matching token", async () => {
+      const applyDocumentToRoom = vi.fn();
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        applyDocumentToRoom,
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/apply`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Internal-Token": "wrong-token",
+          },
+          body: JSON.stringify({ document: documentPayload() }),
+        },
+      );
+
+      expect(response.status).toBe(401);
+      expect(applyDocumentToRoom).not.toHaveBeenCalled();
+    });
+
+    it("rejects apply requests with a malformed document body", async () => {
+      const applyDocumentToRoom = vi.fn();
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        applyDocumentToRoom,
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/apply`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Internal-Token": "shared-secret",
+          },
+          body: JSON.stringify({ document: { id: "document-1" } }),
+        },
+      );
+
+      expect(response.status).toBe(400);
+      expect(applyDocumentToRoom).not.toHaveBeenCalled();
+    });
+
+    it("applies the document and returns the persist result", async () => {
+      const applyDocumentToRoom = vi.fn().mockResolvedValue({ revision: 12, updatedAt: 6000 });
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        applyDocumentToRoom,
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/apply`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Internal-Token": "shared-secret",
+          },
+          body: JSON.stringify({ document: documentPayload() }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ revision: 12, updatedAt: 6000 });
+      expect(applyDocumentToRoom).toHaveBeenCalledWith(room, expect.objectContaining({ id: "document-1" }));
+    });
+
+    it("returns 404 when the apply has nothing to persist", async () => {
+      const applyDocumentToRoom = vi.fn().mockResolvedValue(null);
+      const collaborationServer = createCollaborationServer({
+        allowedOrigins: ["http://localhost:3000"],
+        applyDocumentToRoom,
+        authStore: { getUserBySessionToken: vi.fn() },
+        documentAuthorization: { requireWorkspaceDocumentAction: vi.fn() },
+        internalToken: "shared-secret",
+        setupConnection: vi.fn(),
+      });
+      servers.push(collaborationServer);
+      await collaborationServer.listen(0, "127.0.0.1");
+      const baseUrl = getBaseUrl(collaborationServer);
+      const room = "workspace:workspace-1:document:document-1";
+
+      const response = await fetch(
+        `${baseUrl}/internal/rooms/${encodeRoom(room)}/apply`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Internal-Token": "shared-secret",
+          },
+          body: JSON.stringify({ document: documentPayload() }),
+        },
+      );
+
+      expect(response.status).toBe(404);
+    });
   });
 });

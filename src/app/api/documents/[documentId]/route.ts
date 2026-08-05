@@ -22,6 +22,7 @@ export const GET = withApiObservability("/api/documents/[documentId]", async (
   const services = createPostgresServices();
   return createDocumentRouteHandlers({
     authStore: services.authStore,
+    documentAuthorization: services.documentAuthorization,
     documentStore: services.documentStore,
   }).GET(request, documentId);
 });
@@ -38,6 +39,7 @@ export const PUT = withApiObservability("/api/documents/[documentId]", async (
   const services = createPostgresServices();
   return createDocumentRouteHandlers({
     authStore: services.authStore,
+    documentAuthorization: services.documentAuthorization,
     documentStore: services.documentStore,
   }).PUT(request, documentId);
 });

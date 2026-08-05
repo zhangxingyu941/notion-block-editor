@@ -2,10 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { DocumentNotFoundError } from "../../../server/documentAuthorization";
 import { DocumentRevisionConflictError } from "../../../server/postgresDocumentStore";
 import { createDocumentRouteHandlers } from "./handlers";
+import type { DocumentSnapshot } from "../../../features/editor/persistence/documentRepository";
 
 function createHandlers() {
   const authStore = {
     getUserBySessionToken: vi.fn(),
+  };
+  const documentAuthorization = {
+    requireUserAction: vi.fn(),
   };
   const documentStore = {
     loadDocument: vi.fn(),
@@ -13,11 +17,22 @@ function createHandlers() {
     replaceDocumentPolicy: vi.fn(),
     saveDocument: vi.fn(),
   };
+  const flushClient = {
+    flushRoom: vi.fn(),
+  };
 
   return {
     authStore,
+    documentAuthorization,
     documentStore,
-    handlers: createDocumentRouteHandlers({ authStore, documentStore }),
+    flushClient,
+    handlers: createDocumentRouteHandlers({ authStore, documentAuthorization, documentStore }),
+    handlersWithFlush: createDocumentRouteHandlers({
+      authStore,
+      documentAuthorization,
+      documentStore,
+      flushClient,
+    }),
   };
 }
 
@@ -294,6 +309,131 @@ describe("document route handlers", () => {
       "public-document-1",
       policyPayload(),
     );
+  });
+
+  describe("POST persist handler", () => {
+    function accessPayload() {
+      return {
+        accessMode: "workspace" as const,
+        canManage: true,
+        canRead: true,
+        canWrite: true,
+        documentId: "document-1",
+        publicId: "public-document-1",
+        role: "editor" as const,
+        source: "workspace" as const,
+        workspaceId: "workspace-1",
+      };
+    }
+
+    it("requires an authenticated session to persist a document", async () => {
+      const { authStore, documentAuthorization, flushClient, handlersWithFlush } = createHandlers();
+      authStore.getUserBySessionToken.mockResolvedValue(null);
+
+      const response = await handlersWithFlush.POSTPersist(
+        new Request("http://localhost/api/documents/public-document-1/persist", { method: "POST" }),
+        "public-document-1",
+      );
+
+      expect(response.status).toBe(401);
+      expect(documentAuthorization.requireUserAction).not.toHaveBeenCalled();
+      expect(flushClient.flushRoom).not.toHaveBeenCalled();
+    });
+
+    it("requires write access before forwarding to the collaboration service", async () => {
+      const { authStore, documentAuthorization, flushClient, handlersWithFlush } = createHandlers();
+      authStore.getUserBySessionToken.mockResolvedValue({ id: "viewer-1" });
+      documentAuthorization.requireUserAction.mockRejectedValue(new DocumentNotFoundError());
+
+      const response = await handlersWithFlush.POSTPersist(
+        new Request("http://localhost/api/documents/public-document-1/persist", { method: "POST" }),
+        "public-document-1",
+      );
+
+      expect(response.status).toBe(404);
+      expect(flushClient.flushRoom).not.toHaveBeenCalled();
+    });
+
+    it("forwards the flush result for an authorized editor", async () => {
+      const { authStore, documentAuthorization, flushClient, handlersWithFlush } = createHandlers();
+      authStore.getUserBySessionToken.mockResolvedValue({ id: "editor-1" });
+      documentAuthorization.requireUserAction.mockResolvedValue(accessPayload());
+      flushClient.flushRoom.mockResolvedValue({ revision: 7, updatedAt: 5000 });
+
+      const response = await handlersWithFlush.POSTPersist(
+        new Request("http://localhost/api/documents/public-document-1/persist", { method: "POST" }),
+        "public-document-1",
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ revision: 7, updatedAt: 5000 });
+      expect(documentAuthorization.requireUserAction).toHaveBeenCalledWith(
+        "editor-1",
+        "public-document-1",
+        "write",
+      );
+      expect(flushClient.flushRoom).toHaveBeenCalledWith("workspace:workspace-1:document:document-1");
+    });
+
+    it("falls back to the current document snapshot when the room has nothing to flush", async () => {
+      const { authStore, documentAuthorization, documentStore, flushClient, handlersWithFlush } = createHandlers();
+      authStore.getUserBySessionToken.mockResolvedValue({ id: "editor-1" });
+      documentAuthorization.requireUserAction.mockResolvedValue(accessPayload());
+      flushClient.flushRoom.mockResolvedValue(null);
+      const snapshot = {
+        access: accessPayload(),
+        document: { ...documentPayload(), updatedAt: 4321 },
+        revision: 9,
+      } as unknown as DocumentSnapshot;
+      documentStore.loadDocument.mockResolvedValue(snapshot);
+
+      const response = await handlersWithFlush.POSTPersist(
+        new Request("http://localhost/api/documents/public-document-1/persist", { method: "POST" }),
+        "public-document-1",
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ revision: 9, updatedAt: 4321 });
+      expect(documentStore.loadDocument).toHaveBeenCalledWith("editor-1", "public-document-1");
+    });
+
+    it("returns a 502 when the collaboration service fails to flush", async () => {
+      const { authStore, documentAuthorization, flushClient, handlersWithFlush } = createHandlers();
+      authStore.getUserBySessionToken.mockResolvedValue({ id: "editor-1" });
+      documentAuthorization.requireUserAction.mockResolvedValue(accessPayload());
+      flushClient.flushRoom.mockRejectedValue(new Error("协同服务暂时不可用"));
+
+      const response = await handlersWithFlush.POSTPersist(
+        new Request("http://localhost/api/documents/public-document-1/persist", { method: "POST" }),
+        "public-document-1",
+      );
+
+      expect(response.status).toBe(502);
+      await expect(response.json()).resolves.toEqual({
+        code: "collaboration_flush_failed",
+        error: "协同服务暂时不可用",
+      });
+    });
+
+    it("falls back to loadDocument when no flush client is configured", async () => {
+      const { authStore, documentAuthorization, documentStore, handlers } = createHandlers();
+      authStore.getUserBySessionToken.mockResolvedValue({ id: "editor-1" });
+      documentAuthorization.requireUserAction.mockResolvedValue(accessPayload());
+      const snapshot = {
+        access: accessPayload(),
+        document: { ...documentPayload(), updatedAt: 9999 },
+        revision: 11,
+      } as unknown as DocumentSnapshot;
+      documentStore.loadDocument.mockResolvedValue(snapshot);
+
+      const response = await handlers.POSTPersist(
+        new Request("http://localhost/api/documents/public-document-1/persist", { method: "POST" }),
+        "public-document-1",
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ revision: 11, updatedAt: 9999 });
+    });
   });
 });
 

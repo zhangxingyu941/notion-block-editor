@@ -742,6 +742,10 @@ function createDocumentRepository(
     delete: vi.fn(),
     load: vi.fn().mockResolvedValue(hydratedSnapshot),
     loadPolicy: vi.fn(),
+    persist: vi.fn().mockResolvedValue({
+      revision: hydratedSnapshot.revision,
+      updatedAt: hydratedSnapshot.document.updatedAt,
+    }),
     save: vi.fn().mockResolvedValue(hydratedSnapshot),
     updatePolicy: vi.fn(),
   };

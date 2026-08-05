@@ -22,6 +22,7 @@ export const GET = withApiObservability("/api/documents/[documentId]/permissions
   const services = createPostgresServices();
   return createDocumentRouteHandlers({
     authStore: services.authStore,
+    documentAuthorization: services.documentAuthorization,
     documentStore: services.documentStore,
   }).GETPermissions(request, documentId);
 });
@@ -38,6 +39,7 @@ export const PATCH = withApiObservability("/api/documents/[documentId]/permissio
   const services = createPostgresServices();
   return createDocumentRouteHandlers({
     authStore: services.authStore,
+    documentAuthorization: services.documentAuthorization,
     documentStore: services.documentStore,
   }).PATCHPermissions(request, documentId);
 });

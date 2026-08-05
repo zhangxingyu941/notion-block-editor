@@ -3,6 +3,7 @@ import type { BlockComment, EditorDocument } from "../../model/block";
 export const SAVE_STATUS_LABELS = {
   failed: "保存失败",
   local: "本地已保存",
+  pending: "待同步",
   readonly: "只读",
   remote: "已同步",
   saving: "保存中",

@@ -1,16 +1,19 @@
 import { NextResponse } from "next/server";
 import type { EditorDocument } from "../../../features/editor/model/block";
+import { getCollaborationRoomName } from "../../../features/editor/collaboration/yjsWorkspaceMapping";
+import type { CollaborationFlushClient } from "../../../server/collaborationFlushClient";
 import { DocumentNotFoundError } from "../../../server/documentAuthorization";
 import {
   DocumentPolicyMemberError,
   DocumentRevisionConflictError,
+  type DocumentSnapshot,
 } from "../../../server/postgresDocumentStore";
 import { getSessionToken } from "../../../server/sessionCookie";
 import {
   WorkspacePayloadValidationError,
   parseDocumentPayload,
 } from "../../../server/workspacePayload";
-import type { DocumentPolicy } from "../../../shared/documentAccess";
+import type { DocumentAccess, DocumentAction, DocumentPolicy } from "../../../shared/documentAccess";
 import { isDocumentPolicy } from "../../../shared/documentAccess";
 import { RichTextValidationError } from "../../../shared/richText";
 
@@ -18,8 +21,12 @@ interface DocumentAuthStore {
   getUserBySessionToken(token: string): Promise<{ id: string } | null>;
 }
 
+interface DocumentAuthorization {
+  requireUserAction(userId: string, publicId: string, action: DocumentAction): Promise<DocumentAccess>;
+}
+
 interface DocumentStore {
-  loadDocument(userId: string, publicId: string): Promise<unknown>;
+  loadDocument(userId: string, publicId: string): Promise<DocumentSnapshot>;
   loadDocumentPolicy(userId: string, publicId: string): Promise<unknown>;
   replaceDocumentPolicy(userId: string, publicId: string, policy: DocumentPolicy): Promise<unknown>;
   saveDocument(
@@ -33,12 +40,16 @@ interface DocumentStore {
 
 interface DocumentRouteDependencies {
   authStore: DocumentAuthStore;
+  documentAuthorization: DocumentAuthorization;
   documentStore: DocumentStore;
+  flushClient?: CollaborationFlushClient;
 }
 
 export function createDocumentRouteHandlers({
   authStore,
+  documentAuthorization,
   documentStore,
+  flushClient,
 }: DocumentRouteDependencies) {
   return {
     async GET(request: Request, publicId: string) {
@@ -92,6 +103,50 @@ export function createDocumentRouteHandlers({
           expectedRevision,
           requestId,
         ));
+      } catch (error) {
+        return mapDocumentError(error);
+      }
+    },
+
+    async POSTPersist(request: Request, publicId: string) {
+      const user = await authStore.getUserBySessionToken(getSessionToken(request));
+      if (!user) {
+        return unauthorizedResponse();
+      }
+
+      let access: DocumentAccess;
+      try {
+        access = await documentAuthorization.requireUserAction(user.id, publicId, "write");
+      } catch (error) {
+        return mapDocumentError(error);
+      }
+
+      const roomName = getCollaborationRoomName(access.workspaceId, access.documentId);
+      if (flushClient) {
+        try {
+          const flushed = await flushClient.flushRoom(roomName);
+          if (flushed) {
+            return NextResponse.json(flushed);
+          }
+        } catch (error) {
+          return NextResponse.json(
+            {
+              code: "collaboration_flush_failed",
+              error: error instanceof Error && error.message
+                ? error.message
+                : "协同服务落库失败",
+            },
+            { status: 502 },
+          );
+        }
+      }
+
+      try {
+        const snapshot = await documentStore.loadDocument(user.id, publicId);
+        return NextResponse.json({
+          revision: snapshot.revision,
+          updatedAt: snapshot.document.updatedAt,
+        });
       } catch (error) {
         return mapDocumentError(error);
       }

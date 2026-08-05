@@ -32,6 +32,8 @@ export type WorkspaceSaveStatus =
   | "failed"
   | "readonly";
 
+const PERSIST_VIA_COLLAB = process.env.NEXT_PUBLIC_PERSIST_VIA_COLLAB === "true";
+
 export interface WorkspaceSessionController {
   catalog: WorkspaceCatalog | null;
   activeDocumentCanWrite: boolean;
@@ -84,6 +86,11 @@ interface SaveBatch {
   expectedRevision: number;
   generation: number;
   requestId: string;
+  revision: number;
+}
+
+interface RemoteSaveOutcome {
+  document: EditorDocument;
   revision: number;
 }
 
@@ -186,7 +193,7 @@ export function useWorkspaceSession(
     const saving = (async () => {
       try {
         const savedSnapshot = repository.target === "remote" && documentRepository
-          ? await saveRemoteDocument(documentRepository, request)
+          ? await saveRemoteDocument(documentRepository, request, PERSIST_VIA_COLLAB)
           : (await repository.save(request.workspaceId, request.content), null);
         saveBatchRef.current = null;
         const latest = currentRef.current;
@@ -798,9 +805,28 @@ async function hydrateRemoteDocument(
 async function saveRemoteDocument(
   documentRepository: DocumentRepository,
   request: SaveRequest,
-) {
+  persistViaCollab: boolean,
+): Promise<RemoteSaveOutcome> {
   if (!request.document || !request.documentPublicId) {
     throw new Error("文档公开标识缺失");
+  }
+  if (persistViaCollab) {
+    try {
+      const result = await documentRepository.persist(request.documentPublicId);
+      return {
+        document: { ...request.document, updatedAt: result.updatedAt },
+        revision: result.revision,
+      };
+    } catch {
+      // 协同服不可用（离线/部署未配置）时回退到 OCC PUT 一次，避免编辑丢失。
+      const saved = await documentRepository.save(
+        request.documentPublicId,
+        request.document,
+        request.expectedRevision,
+        request.requestId,
+      );
+      return { document: saved.document, revision: saved.revision };
+    }
   }
   const saved = await documentRepository.save(
     request.documentPublicId,
@@ -808,7 +834,7 @@ async function saveRemoteDocument(
     request.expectedRevision,
     request.requestId,
   );
-  return saved;
+  return { document: saved.document, revision: saved.revision };
 }
 
 function createRequestId() {

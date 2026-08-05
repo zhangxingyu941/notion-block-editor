@@ -8,6 +8,11 @@ export interface DocumentSnapshot {
   revision: number;
 }
 
+export interface DocumentPersistResult {
+  revision: number;
+  updatedAt: number;
+}
+
 export interface DocumentPolicySnapshot {
   access: DocumentAccess;
   policy: DocumentPolicy;
@@ -22,6 +27,7 @@ export interface DocumentRepository {
   delete(workspaceId: string, publicId: string): Promise<DocumentDeleteSnapshot>;
   load(publicId: string): Promise<DocumentSnapshot>;
   loadPolicy(publicId: string): Promise<DocumentPolicySnapshot>;
+  persist(publicId: string): Promise<DocumentPersistResult>;
   save(
     publicId: string,
     document: EditorDocument,
@@ -43,6 +49,10 @@ export function createDocumentRepository(): DocumentRepository {
     ),
     load: (publicId) => requestJson(documentUrl(publicId), jsonRequest("GET")),
     loadPolicy: (publicId) => requestJson(permissionUrl(publicId), jsonRequest("GET")),
+    persist: (publicId) => requestJson(
+      persistUrl(publicId),
+      jsonRequest("POST"),
+    ),
     save: (publicId, document, expectedRevision, requestId) => requestJson(
       documentUrl(publicId),
       jsonRequest("PUT", { document, expectedRevision, requestId }),
@@ -56,6 +66,10 @@ export function createDocumentRepository(): DocumentRepository {
 
 function documentUrl(publicId: string) {
   return `/api/documents/${encodeURIComponent(publicId)}`;
+}
+
+function persistUrl(publicId: string) {
+  return `${documentUrl(publicId)}/persist`;
 }
 
 function permissionUrl(publicId: string) {

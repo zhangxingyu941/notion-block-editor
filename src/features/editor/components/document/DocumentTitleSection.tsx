@@ -10,10 +10,12 @@ import {
 import type { RefObject } from "react";
 import { Badge } from "@/components/ui/badge";
 import type { EditorDocument } from "../../model/block";
+import type { CollaborationConnectionState } from "../../collaboration/collaborationTypes";
 import type { SaveStatus } from "./documentEditorTypes";
 import { SAVE_STATUS_LABELS } from "./documentEditorTypes";
 
 interface DocumentTitleSectionProps {
+  collaborationState?: CollaborationConnectionState;
   document: EditorDocument;
   isReadOnly: boolean;
   openCommentCount: number;
@@ -23,6 +25,7 @@ interface DocumentTitleSectionProps {
 }
 
 export function DocumentTitleSection({
+  collaborationState = "connected",
   document,
   isReadOnly,
   openCommentCount,
@@ -30,22 +33,24 @@ export function DocumentTitleSection({
   titleInputRef,
   onChangeTitle,
 }: DocumentTitleSectionProps) {
+  const displaySaveStatus: SaveStatus =
+    collaborationState === "offline" && saveStatus !== "failed" ? "pending" : saveStatus;
   const SaveIcon =
-    saveStatus === "failed"
+    displaySaveStatus === "failed"
       ? CloudOff
-      : saveStatus === "saving"
+      : displaySaveStatus === "saving"
         ? LoaderCircle
-        : saveStatus === "readonly"
+        : displaySaveStatus === "readonly"
           ? Eye
-          : saveStatus === "remote"
+          : displaySaveStatus === "remote"
             ? Cloud
             : CheckCircle2;
   const statusVariant =
-    saveStatus === "failed"
+    displaySaveStatus === "failed"
       ? "destructive"
-      : saveStatus === "saving" || saveStatus === "unsaved"
+      : displaySaveStatus === "saving" || displaySaveStatus === "unsaved" || displaySaveStatus === "pending"
         ? "warning"
-        : saveStatus === "remote"
+        : displaySaveStatus === "remote"
           ? "success"
           : "outline";
   const updatedAt = new Intl.DateTimeFormat("zh-CN", {
@@ -76,9 +81,9 @@ export function DocumentTitleSection({
         >
           <SaveIcon
             aria-hidden="true"
-            className={`size-3.5${saveStatus === "saving" ? " animate-spin" : ""}`}
+            className={`size-3.5${displaySaveStatus === "saving" ? " animate-spin" : ""}`}
           />
-          {SAVE_STATUS_LABELS[saveStatus]}
+          {SAVE_STATUS_LABELS[displaySaveStatus]}
         </Badge>
       </div>
 

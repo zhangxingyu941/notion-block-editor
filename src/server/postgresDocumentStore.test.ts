@@ -442,6 +442,50 @@ describe("PostgresDocumentStore", () => {
       },
     });
   });
+
+  it("persists a materialized document and bumps the revision without OCC", async () => {
+    const initial = await store.loadDocument("owner-1", "public-document-1");
+    const result = await store.persistFromCollaboration({
+      document: initial.document,
+      documentId: "document-1",
+      workspaceId: "workspace-1",
+    });
+
+    expect(result.revision).toBe(2);
+    await expect(store.loadDocument("owner-1", "public-document-1")).resolves.toMatchObject({
+      document: { id: "document-1" },
+      revision: 2,
+    });
+  });
+
+  it("increments the revision across successive collaboration persists", async () => {
+    const initial = await store.loadDocument("owner-1", "public-document-1");
+    const first = await store.persistFromCollaboration({
+      document: initial.document,
+      documentId: "document-1",
+      workspaceId: "workspace-1",
+    });
+    const second = await store.persistFromCollaboration({
+      document: { ...initial.document, updatedAt: first.updatedAt + 1 },
+      documentId: "document-1",
+      workspaceId: "workspace-1",
+      editorUserId: "editor-1",
+    });
+
+    expect(first.revision).toBe(2);
+    expect(second.revision).toBe(3);
+  });
+
+  it("throws when the document does not exist", async () => {
+    const initial = await store.loadDocument("owner-1", "public-document-1");
+    await expect(
+      store.persistFromCollaboration({
+        document: initial.document,
+        documentId: "document-missing",
+        workspaceId: "workspace-1",
+      }),
+    ).rejects.toThrow(DocumentNotFoundError);
+  });
 });
 
 async function seedPrivateDocument(pool: Pool) {

@@ -9,10 +9,14 @@ import {
 } from "../src/server/collaborationPubSub";
 import { createCollaborationMetrics } from "../src/server/collaborationMetrics";
 import { createCollaborationServer } from "../src/server/collaborationServer";
+import { CollaborationMaterializer, type CollaborationMaterializeMode } from "../src/server/collaborationMaterializer";
 import { createDatabasePool } from "../src/server/database/pool";
+import { parseCollaborationRoomName } from "../src/features/editor/collaboration/yjsWorkspaceMapping";
+import type * as Y from "yjs";
 import { startServiceMetricsServer } from "../src/server/serviceMetricsServer";
 import { PostgresWorkspaceAccessListener } from "../src/server/workspaceAccessNotifications";
 import { PostgresYjsPersistence } from "../src/server/yjsPersistence";
+import { applyDocumentToYDoc } from "../src/features/editor/collaboration/yjsDocumentWriter";
 import type { Awareness } from "y-protocols/awareness";
 
 type SetupWSConnection = (
@@ -47,7 +51,10 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535) {
 }
 
 const pool = createDatabasePool();
-const { authStore, documentAuthorization } = createPostgresServices(pool);
+const { authStore, documentAuthorization, documentStore } = createPostgresServices(pool);
+const materializeMode = (process.env.COLLAB_MATERIALIZE as CollaborationMaterializeMode | undefined) ?? "off";
+const collaborationMaterializer = new CollaborationMaterializer({ documentStore, mode: materializeMode });
+const wiredDocs = new WeakSet<Y.Doc>();
 const collaborationMetrics = createCollaborationMetrics();
 const collaborationPubSub = createRedisCollaborationPubSub(
   undefined,
@@ -67,16 +74,38 @@ setPersistence({
   provider: yjsPersistence,
   writeState: (roomName, document) => yjsPersistence.writeState(roomName, document),
 });
+
+async function prepareRoom(roomName: string) {
+  const document = getYDoc(roomName);
+  await yjsPersistence.waitUntilReady(document);
+  await collaborationPubSub?.attachRoom(roomName, document, document.awareness);
+  const parsed = parseCollaborationRoomName(roomName);
+  if (parsed && !wiredDocs.has(document)) {
+    wiredDocs.add(document);
+    document.on("update", () => {
+      collaborationMaterializer.schedule(roomName, {
+        documentId: parsed.documentId,
+        workspaceId: parsed.workspaceId,
+        ydoc: document,
+      });
+    });
+  }
+}
+
 const collaborationServer = createCollaborationServer({
   accessInvalidations,
   allowedOrigins,
-  authStore,
-  flushRooms: () => yjsPersistence.flushAll(),
-  prepareRoom: async (roomName) => {
-    const document = getYDoc(roomName);
-    await yjsPersistence.waitUntilReady(document);
-    await collaborationPubSub?.attachRoom(roomName, document, document.awareness);
+  applyDocumentToRoom: async (roomName, document) => {
+    await prepareRoom(roomName);
+    const ydoc = getYDoc(roomName);
+    applyDocumentToYDoc(ydoc, document, { overwriteRichText: true });
+    return collaborationMaterializer.flushRoom(roomName);
   },
+  authStore,
+  flushRoom: (roomName) => collaborationMaterializer.flushRoom(roomName),
+  flushRooms: () => yjsPersistence.flushAll(),
+  internalToken: process.env.COLLAB_INTERNAL_TOKEN,
+  prepareRoom,
   setupConnection: setupWSConnection,
   documentAuthorization,
 });
@@ -98,6 +127,7 @@ async function shutdown() {
   shuttingDown = true;
   await collaborationServer.close();
   await metricsServer.close();
+  await collaborationMaterializer.flushAll();
   await collaborationPubSub?.close();
   await accessInvalidations.stop();
   await pool.end();

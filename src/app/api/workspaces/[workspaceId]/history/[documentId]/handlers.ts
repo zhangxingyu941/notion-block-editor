@@ -3,6 +3,10 @@ import {
   DocumentNotFoundError,
   type DocumentAuthorizationService,
 } from "@/server/documentAuthorization";
+import type { DocumentAccess } from "@/shared/documentAccess";
+import type { CollaborationDocumentWriter } from "@/server/collaborationDocumentWriter";
+import { getCollaborationRoomName } from "@/features/editor/collaboration/yjsWorkspaceMapping";
+import type { EditorDocument } from "@/features/editor/model/block";
 import type { PostgresAuthStore } from "@/server/postgresAuthStore";
 import type { PostgresDocumentStore } from "@/server/postgresDocumentStore";
 import {
@@ -16,14 +20,16 @@ interface DocumentHistoryRouteDependencies {
   documentAuthorization: Pick<DocumentAuthorizationService, "requireWorkspaceDocumentAction">;
   documentStore: Pick<
     PostgresDocumentStore,
-    "listDocumentVersions" | "restoreDocumentVersion"
+    "listDocumentVersions" | "prepareRestoredDocument" | "restoreDocumentVersion"
   >;
+  documentWriter?: CollaborationDocumentWriter | null;
 }
 
 export function createDocumentHistoryRouteHandlers({
   authStore,
   documentAuthorization,
   documentStore,
+  documentWriter,
 }: DocumentHistoryRouteDependencies) {
   async function authenticate(request: Request) {
     return authStore.getUserBySessionToken(getSessionToken(request));
@@ -68,18 +74,17 @@ export function createDocumentHistoryRouteHandlers({
       }
 
       try {
-        const access = await documentAuthorization.requireWorkspaceDocumentAction(
-          user.id,
+        const restored = await restoreDocument({
+          documentAuthorization,
+          documentStore,
+          documentWriter,
+          userId: user.id,
           workspaceId,
           documentId,
-          "write",
-        );
+          versionId,
+        });
         return NextResponse.json({
-          document: (await documentStore.restoreDocumentVersion(
-            user.id,
-            access.publicId,
-            versionId,
-          )).document,
+          document: restored.document,
           restored: true,
         });
       } catch (error) {
@@ -87,6 +92,50 @@ export function createDocumentHistoryRouteHandlers({
       }
     },
   };
+}
+
+async function restoreDocument(input: {
+  documentAuthorization: Pick<DocumentAuthorizationService, "requireWorkspaceDocumentAction">;
+  documentStore: Pick<
+    PostgresDocumentStore,
+    "prepareRestoredDocument" | "restoreDocumentVersion"
+  >;
+  documentWriter?: CollaborationDocumentWriter | null;
+  userId: string;
+  workspaceId: string;
+  documentId: string;
+  versionId: string;
+}): Promise<{ document: EditorDocument; access: DocumentAccess }> {
+  const access = await input.documentAuthorization.requireWorkspaceDocumentAction(
+    input.userId,
+    input.workspaceId,
+    input.documentId,
+    "write",
+  );
+
+  if (input.documentWriter) {
+    const restored = await input.documentStore.prepareRestoredDocument(
+      input.userId,
+      access.publicId,
+      input.versionId,
+    );
+    const roomName = getCollaborationRoomName(access.workspaceId, access.documentId);
+    const result = await input.documentWriter.applyDocumentToRoom(roomName, restored.document);
+    if (result) {
+      return {
+        access,
+        document: { ...restored.document, updatedAt: result.updatedAt },
+      };
+    }
+    // 房间无待落库内容时退回 OCC（罕见：协同服未配置该房间）
+  }
+
+  const snapshot = await input.documentStore.restoreDocumentVersion(
+    input.userId,
+    access.publicId,
+    input.versionId,
+  );
+  return { document: snapshot.document, access: snapshot.access };
 }
 
 function unauthorizedResponse() {

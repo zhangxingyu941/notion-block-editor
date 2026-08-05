@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
+import { IndexeddbPersistence } from "y-indexeddb";
 import type { EditorDocument } from "../model/block";
 import type { RemoteBlockContentPatch, RemoteDocumentStructurePatch } from "../model/workspaceOperations";
 import type {
@@ -12,17 +13,18 @@ import type {
   DocumentStructureRecord,
 } from "./collaborationTypes";
 import {
-  createBlockContentRecords,
-  createDocumentStructureRecord,
   createRemoteDocumentStructurePatch,
   createRemotePatchesFromRecords,
   getCollaborationRoomName,
 } from "./yjsWorkspaceMapping";
+import {
+  applyDocumentToYDoc,
+  BLOCK_CONTENT_MAP,
+  DOCUMENT_STRUCTURE_MAP,
+} from "./yjsDocumentWriter";
 
 const DEFAULT_COLLABORATION_URL = "ws://localhost:1234";
 const DEFAULT_COLLABORATION_PORT = "1234";
-const BLOCK_CONTENT_MAP = "block-content";
-const DOCUMENT_STRUCTURE_MAP = "document-structure";
 const DEFAULT_LOCAL_USER: CollaborationLocalUser = {
   color: "amber",
   name: "我",
@@ -96,105 +98,15 @@ function toConnectionState(status: CollaborationStatusEvent["status"]): Collabor
   return "offline";
 }
 
-function writeRecordsToMap(map: Y.Map<BlockContentRecord>, records: BlockContentRecord[]) {
-  records.forEach((record) => {
-    const current = map.get(record.blockId);
-
-    if (
-      current?.content === record.content &&
-      current.documentId === record.documentId &&
-      JSON.stringify(current.richText ?? null) === JSON.stringify(record.richText ?? null) &&
-      current.updatedAt === record.updatedAt
-    ) {
-      return;
-    }
-
-    if (current && current.updatedAt > record.updatedAt) {
-      return;
-    }
-
-    map.set(record.blockId, record);
-  });
-}
-
-type DocumentStructureBlock = DocumentStructureRecord["blocks"][number];
-type DocumentStructureComment = DocumentStructureBlock["comments"][number];
-
-function areStringArraysEqual(left: string[], right: string[]) {
-  return left.length === right.length && left.every((item, index) => item === right[index]);
-}
-
-function areCommentsEqual(left: DocumentStructureComment[], right: DocumentStructureComment[]) {
-  return (
-    left.length === right.length &&
-    left.every((comment, index) => {
-      const other = right[index];
-
-      return (
-        other &&
-        comment.author === other.author &&
-        comment.body === other.body &&
-        comment.createdAt === other.createdAt &&
-        comment.id === other.id &&
-        comment.resolved === other.resolved
-      );
-    })
-  );
-}
-
-function hasSameBlockStructure(left: DocumentStructureBlock, right: DocumentStructureBlock) {
-  return (
-    left.assignee === right.assignee &&
-    left.createdAt === right.createdAt &&
-    JSON.stringify(left.data) === JSON.stringify(right.data) &&
-    left.dueDate === right.dueDate &&
-    left.headingLevel === right.headingLevel &&
-    left.id === right.id &&
-    left.parentId === right.parentId &&
-    left.status === right.status &&
-    left.type === right.type &&
-    areStringArraysEqual(left.children, right.children) &&
-    areCommentsEqual(left.comments, right.comments)
-  );
-}
-
-function hasSameDocumentStructure(left: DocumentStructureRecord, right: DocumentStructureRecord) {
-  return (
-    left.pinned === right.pinned &&
-    left.templateId === right.templateId &&
-    left.title === right.title &&
-    left.blocks.length === right.blocks.length &&
-    left.blocks.every((block, index) => hasSameBlockStructure(block, right.blocks[index]))
-  );
-}
-
-function writeDocumentStructureToMap(map: Y.Map<DocumentStructureRecord>, record: DocumentStructureRecord) {
-  const current = map.get(record.documentId);
-
-  if (current && hasSameDocumentStructure(current, record)) {
-    return;
-  }
-
-  if (current && current.updatedAt >= record.updatedAt) {
-    return;
-  }
-
-  map.set(record.documentId, record);
-}
-
 function writeLocalDocumentSnapshot(
   ydoc: Y.Doc,
   document: EditorDocument,
   isApplyingLocalRecords: { current: boolean },
 ) {
-  const blockContentMap = ydoc.getMap<BlockContentRecord>(BLOCK_CONTENT_MAP);
-  const documentStructureMap = ydoc.getMap<DocumentStructureRecord>(DOCUMENT_STRUCTURE_MAP);
-
   isApplyingLocalRecords.current = true;
 
   try {
-    writeRecordsToMap(blockContentMap, createBlockContentRecords(document));
-    writeDocumentStructureToMap(documentStructureMap, createDocumentStructureRecord(document));
+    applyDocumentToYDoc(ydoc, document);
   } finally {
     isApplyingLocalRecords.current = false;
   }
@@ -272,20 +184,22 @@ export function useDocumentCollaboration({
     setSyncedYdoc(null);
     syncedYdocRef.current = null;
     const ydoc = new Y.Doc();
-    const provider = new WebsocketProvider(serverUrl, roomName, ydoc);
+    // y-indexeddb 提供离线兜底：编辑在断网时写入 IndexedDB，重连后自动同步。
+    const indexeddbProvider = new IndexeddbPersistence(`collab:${roomName}`, ydoc);
     const blockContentMap = ydoc.getMap<BlockContentRecord>(BLOCK_CONTENT_MAP);
     const documentStructureMap = ydoc.getMap<DocumentStructureRecord>(DOCUMENT_STRUCTURE_MAP);
 
     ydocRef.current = ydoc;
-    providerRef.current = provider;
+    providerRef.current = null;
 
     const handleStatus = (event: CollaborationStatusEvent) => {
       setConnectionState(toConnectionState(event.status));
     };
-
     const handleConnectionError = () => setConnectionState("offline");
     const handleAwarenessChange = () => {
-      setPresence(getPresenceFromAwareness(provider.awareness as AwarenessLike, document));
+      if (websocketProvider) {
+        setPresence(getPresenceFromAwareness(websocketProvider.awareness as AwarenessLike, document));
+      }
     };
 
     const handleMapChange = () => {
@@ -341,39 +255,64 @@ export function useDocumentCollaboration({
       setSyncedYdoc({ roomName, ydoc });
     };
 
-    provider.on("status", handleStatus);
-    provider.on("connection-error", handleConnectionError);
-    provider.on("sync", handleInitialSync);
-    provider.on("synced", handleInitialSync);
-    provider.awareness.on("change", handleAwarenessChange);
     blockContentMap.observe(handleMapChange);
     documentStructureMap.observe(handleDocumentStructureChange);
-    provider.awareness.setLocalState({
-      document: {
-        id: document.id,
-        title: document.title,
-      },
-      user: {
-        color: localUserColor,
-        name: localUserName,
-      },
-    });
-    handleAwarenessChange();
 
-    if (provider.synced) {
-      handleInitialSync(true);
-    }
+    let websocketProvider: WebsocketProvider | null = null;
+    let websocketConnected = false;
+    const connectWebsocket = () => {
+      if (websocketConnected || ydocRef.current !== ydoc) {
+        return;
+      }
+      websocketConnected = true;
+      websocketProvider = new WebsocketProvider(serverUrl, roomName, ydoc);
+      providerRef.current = websocketProvider;
+
+      websocketProvider.on("status", handleStatus);
+      websocketProvider.on("connection-error", handleConnectionError);
+      websocketProvider.on("sync", handleInitialSync);
+      websocketProvider.on("synced", handleInitialSync);
+      websocketProvider.awareness.on("change", handleAwarenessChange);
+      websocketProvider.awareness.setLocalState({
+        document: {
+          id: document.id,
+          title: document.title,
+        },
+        user: {
+          color: localUserColor,
+          name: localUserName,
+        },
+      });
+      handleAwarenessChange();
+
+      if (websocketProvider.synced) {
+        handleInitialSync(true);
+      }
+    };
+
+    // 等 IndexedDB 本地状态加载完毕后再连接 websocket，确保离线编辑先于服务端同步。
+    let indexeddbCancelled = false;
+    Promise.resolve(indexeddbProvider.whenSynced).then(() => {
+      if (indexeddbCancelled || ydocRef.current !== ydoc) {
+        return;
+      }
+      connectWebsocket();
+    });
 
     return () => {
+      indexeddbCancelled = true;
       blockContentMap.unobserve(handleMapChange);
       documentStructureMap.unobserve(handleDocumentStructureChange);
-      provider.awareness.off("change", handleAwarenessChange);
-      provider.awareness.setLocalState(null);
-      provider.off("status", handleStatus);
-      provider.off("connection-error", handleConnectionError);
-      provider.off("sync", handleInitialSync);
-      provider.off("synced", handleInitialSync);
-      provider.destroy();
+      if (websocketProvider) {
+        websocketProvider.awareness.off("change", handleAwarenessChange);
+        websocketProvider.awareness.setLocalState(null);
+        websocketProvider.off("status", handleStatus);
+        websocketProvider.off("connection-error", handleConnectionError);
+        websocketProvider.off("sync", handleInitialSync);
+        websocketProvider.off("synced", handleInitialSync);
+        websocketProvider.destroy();
+      }
+      indexeddbProvider.destroy();
       ydoc.destroy();
       providerRef.current = null;
       ydocRef.current = null;

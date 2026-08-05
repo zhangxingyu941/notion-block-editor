@@ -13,6 +13,14 @@ export function getCollaborationRoomName(workspaceId: string, documentId: string
   return `workspace:${workspaceId}:document:${documentId}`;
 }
 
+export function parseCollaborationRoomName(roomName: string): { workspaceId: string; documentId: string } | null {
+  const match = /^workspace:(.+):document:(.+)$/.exec(roomName);
+  if (!match) {
+    return null;
+  }
+  return { workspaceId: match[1], documentId: match[2] };
+}
+
 export function getBlockCollaborationField(blockId: string) {
   return `block-content:${blockId}`;
 }

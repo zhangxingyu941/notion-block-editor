@@ -532,6 +532,82 @@ export class PostgresDocumentStore {
     }
   }
 
+  /**
+   * 由协同服务端持久化已合并的 Yjs 文档，跳过 OCC expectedRevision 与用户鉴权。
+   * 用 SELECT ... FOR UPDATE 行锁串行化同文档并发写入（含多协同实例），
+   * revision 自增并写入版本历史。返回新 revision 与 updatedAt。
+   */
+  async persistFromCollaboration(options: {
+    workspaceId: string;
+    documentId: string;
+    document: EditorDocument;
+    editorUserId?: string;
+  }): Promise<{ revision: number; updatedAt: number }> {
+    const { workspaceId, documentId, document, editorUserId } = options;
+    const client = await this.pool.connect();
+    let transactionFinished = false;
+    try {
+      await client.query("BEGIN");
+      const current = await client.query(
+        `SELECT revision, updated_at, created_by
+         FROM editor_documents
+         WHERE workspace_id = $1 AND id = $2
+         FOR UPDATE`,
+        [workspaceId, documentId],
+      );
+      const row = current.rows[0];
+      if (!row) {
+        throw new DocumentNotFoundError();
+      }
+
+      const currentRevision = Number(row.revision);
+      const nextRevision = currentRevision + 1;
+      const updatedAt = Math.max(Date.now(), Number(row.updated_at) + 1, document.updatedAt);
+      const persistedDocument = await syncDocumentContents(
+        client,
+        workspaceId,
+        { ...document, updatedAt },
+        updatedAt,
+      );
+      await client.query(
+        `UPDATE editor_documents
+         SET title = $1, template_id = $2, pinned = $3, revision = $4, updated_at = $5
+         WHERE workspace_id = $6 AND id = $7`,
+        [
+          persistedDocument.title,
+          persistedDocument.templateId ?? null,
+          persistedDocument.pinned ?? null,
+          nextRevision,
+          updatedAt,
+          workspaceId,
+          documentId,
+        ],
+      );
+      await client.query(
+        "UPDATE editor_workspaces SET updated_at = $1 WHERE id = $2",
+        [updatedAt, workspaceId],
+      );
+      const versionUserId = editorUserId ?? String(row.created_by);
+      await this.insertDocumentVersion(client, workspaceId, versionUserId, persistedDocument);
+      await this.indexJobs?.enqueue(client, {
+        documentId,
+        revision: nextRevision,
+        userId: versionUserId,
+        workspaceId,
+      });
+      await client.query("COMMIT");
+      transactionFinished = true;
+      return { revision: nextRevision, updatedAt };
+    } catch (error) {
+      if (!transactionFinished) {
+        await client.query("ROLLBACK");
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async listDocumentVersions(
     userId: string,
     publicId: string,
@@ -561,6 +637,19 @@ export class PostgresDocumentStore {
     publicId: string,
     versionId: string,
   ): Promise<DocumentSnapshot> {
+    const { access, document } = await this.prepareRestoredDocument(userId, publicId, versionId);
+    return this.saveDocument(userId, publicId, document, undefined, `restore-${versionId}-${randomUUID()}`);
+  }
+
+  /**
+   * 加载历史版本快照、重水化富文本、对齐 documentId 并把 updatedAt 提到当前时间，
+   * 不做任何写库。供协同服 apply 路由（Yjs 写入）复用，避免与 saveDocument 的 OCC 冲突。
+   */
+  async prepareRestoredDocument(
+    userId: string,
+    publicId: string,
+    versionId: string,
+  ): Promise<{ access: DocumentAccess; document: EditorDocument }> {
     const access = await this.authorization.requireUserAction(userId, publicId, "write");
     const version = await this.pool.query(
       `SELECT snapshot
@@ -572,15 +661,67 @@ export class PostgresDocumentStore {
     if (!snapshot || typeof snapshot !== "object") {
       throw new DocumentNotFoundError();
     }
-
     const restored = readDocumentRichText(snapshot as EditorDocument);
     const updatedAt = Date.now();
-    return this.saveDocument(userId, publicId, {
-      ...restored,
-      blocks: restored.blocks.map((block) => ({ ...block, updatedAt })),
-      id: access.documentId,
-      updatedAt,
-    });
+    return {
+      access,
+      document: {
+        ...restored,
+        blocks: restored.blocks.map((block) => ({ ...block, updatedAt })),
+        id: access.documentId,
+        updatedAt,
+      },
+    };
+  }
+
+  /**
+   * 查询 document_write_requests 中已记录的幂等响应。
+   * AI 提交等场景在走 Yjs apply 路径前用它做幂等去重。
+   */
+  async findWriteRequestResponse(
+    workspaceId: string,
+    documentId: string,
+    requestId: string,
+  ): Promise<DocumentSnapshot | null> {
+    const result = await this.pool.query(
+      `SELECT response
+       FROM document_write_requests
+       WHERE workspace_id = $1 AND document_id = $2 AND request_id = $3`,
+      [workspaceId, documentId, requestId],
+    );
+    const response = result.rows[0]?.response;
+    if (!response) {
+      return null;
+    }
+    return parseStoredSnapshot(response);
+  }
+
+  /**
+   * 记录一次写请求的幂等响应，供后续重放识别。
+   * 走 Yjs apply 路径（绕过 saveDocument 的幂等写入）时由调用方显式调用。
+   */
+  async recordWriteRequest(
+    workspaceId: string,
+    documentId: string,
+    requestId: string,
+    resultingRevision: number,
+    response: DocumentSnapshot,
+    createdAt: number,
+  ): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO document_write_requests
+       (workspace_id, document_id, request_id, resulting_revision, response, created_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+       ON CONFLICT DO NOTHING`,
+      [
+        workspaceId,
+        documentId,
+        requestId,
+        resultingRevision,
+        JSON.stringify(response),
+        createdAt,
+      ],
+    );
   }
 
   async loadDocumentPolicy(userId: string, publicId: string): Promise<DocumentPolicySnapshot> {

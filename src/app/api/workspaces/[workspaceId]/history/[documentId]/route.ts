@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createPostgresServices } from "@/server/applicationServices";
+import { createCollaborationDocumentWriterFromEnvironment } from "@/server/collaborationDocumentWriter";
 import { hasDatabaseConfiguration } from "@/server/database/pool";
 import { withApiObservability } from "@/server/httpObservability";
 import { createDocumentHistoryRouteHandlers } from "./handlers";
@@ -41,6 +42,7 @@ export const POST = withApiObservability("/api/workspaces/[workspaceId]/history/
     authStore: services.authStore,
     documentAuthorization: services.documentAuthorization,
     documentStore: services.documentStore,
+    documentWriter: createCollaborationDocumentWriterFromEnvironment(),
   }).POST(
     request,
     workspaceId,
